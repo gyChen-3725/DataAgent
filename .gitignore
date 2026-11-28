@@ -1,0 +1,38 @@
+# 真实配置文件（含敏感 API Key / 数据库密码 / MinIO 凭证）
+# 请复制 application-example.yml 为 application.yml 并填写你自己的配置
+app/src/main/resources/application.yml
+.env
+
+# Maven
+target/
+data/agentscope-state/
+
+# IDE
+.idea/
+*.iml
+.vscode/
+*.project
+*.classpath
+.settings/
+
+# 日志
+*.log
+logs/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Claude Code
+.claude/
+CLAUDE.md
+
+# Codex
+.codex/
+AGENTS.md
+
+# Python
+__pycache__/
+
+# Skill 同步的本地版本状态文件（运行时生成）
+skills/.skill-sync.json

@@ -1,0 +1,1 @@
+{"question_id": 101, "difficulty": "中等", "run_role": "sh_sales", "question": "帮我查一下公司现在一共有多少名员工，并列出他们的姓名。", "gold_sql": "SELECT COUNT(*), MAX(p.real_name) FROM user_profile p JOIN sys_user u ON p.user_id = u.id WHERE u.username = 'sh_sales'", "gold_answer": "当前用户（sh_sales，SELF 数据权限，查询员工档案会被自动改写为仅返回本人记录）只能看到 1 名员工：本人（张明）。全公司完整员工名单对该账号不可见，不能把全部档案条数当作答案。"}

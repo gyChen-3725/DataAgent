@@ -1,0 +1,884 @@
+# BIRD 评测报告
+
+- 生成时间：2026-08-19 16:49:00
+- 数据目录：`D:/download/dev/dev_20240627`
+- 评测接口：`/bird/eval/question`
+
+## 分数
+
+| 难度 | 题数 | 正确题数 | EX |
+| --- | ---: | ---: | ---: |
+| simple | 73 | 55 | 75.34 |
+| moderate | 39 | 25 | 64.10 |
+| challenging | 8 | 3 | 37.50 |
+| total | 120 | 83 | 69.17 |
+
+## 运行摘要
+
+- 评分题数：120
+- 生成失败：0
+- 错题数量：37
+- 生成 SQL 累计耗时：71m09s（并发执行，非墙钟时间）
+
+## 生成失败
+
+无。
+
+## 错题分析
+
+### question_id=10
+
+- 数据库：`california_schools`
+- 难度：`simple`
+- 问题：For the school with the highest average score in Reading in the SAT test, what is its FRPM count for students aged 5-17?
+- Evidence：-
+
+预测 SQL：
+
+```sql
+SELECT f."FRPM Count (Ages 5-17)"
+FROM satscores s
+JOIN schools sc ON sc.CDSCode LIKE '%' || s.cds
+JOIN frpm f ON f.CDSCode = sc.CDSCode
+WHERE s.AvgScrRead = (SELECT MAX(AvgScrRead) FROM satscores)
+```
+
+标准 SQL：
+
+```sql
+SELECT T2.`FRPM Count (Ages 5-17)` FROM satscores AS T1 INNER JOIN frpm AS T2 ON T1.cds = T2.CDSCode ORDER BY T1.AvgScrRead DESC LIMIT 1
+```
+
+- 预测执行：成功，1 行
+- 标准执行：成功，1 行
+
+### question_id=15
+
+- 数据库：`california_schools`
+- 难度：`simple`
+- 问题：Which active district has the highest average score in Reading?
+- Evidence：-
+
+预测 SQL：
+
+```sql
+SELECT s.dname FROM satscores s JOIN schools sc ON s.cds = sc.CDSCode WHERE sc.StatusType = 'Active' AND s.cds LIKE '%0000000' ORDER BY s.AvgScrRead DESC LIMIT 1
+```
+
+标准 SQL：
+
+```sql
+SELECT T1.District FROM schools AS T1 INNER JOIN satscores AS T2 ON T1.CDSCode = T2.cds WHERE T1.StatusType = 'Active' ORDER BY T2.AvgScrRead DESC LIMIT 1
+```
+
+- 预测执行：成功，1 行
+- 标准执行：成功，1 行
+
+### question_id=16
+
+- 数据库：`california_schools`
+- 难度：`simple`
+- 问题：How many schools in merged Alameda have number of test takers less than 100?
+- Evidence：-
+
+预测 SQL：
+
+```sql
+SELECT COUNT(*) FROM schools s JOIN satscores sc ON s.CDSCode = sc.cds WHERE s.County = 'Alameda' AND s.StatusType = 'Merged' AND sc.NumTstTakr < 100
+```
+
+标准 SQL：
+
+```sql
+SELECT COUNT(T1.CDSCode) FROM schools AS T1 INNER JOIN satscores AS T2 ON T1.CDSCode = T2.cds WHERE T1.StatusType = 'Merged' AND T2.NumTstTakr < 100 AND T1.County = 'Lake'
+```
+
+- 预测执行：成功，1 行
+- 标准执行：成功，1 行
+
+### question_id=17
+
+- 数据库：`california_schools`
+- 难度：`simple`
+- 问题：Rank schools by their average score in Writing where the score is greater than 499, showing their charter numbers.
+- Evidence：Valid charter number means the number is not null
+
+预测 SQL：
+
+```sql
+SELECT s.sname, s.AvgScrWrite, sc.CharterNum FROM satscores s JOIN schools sc ON s.cds = sc.CDSCode WHERE s.AvgScrWrite > 499 AND sc.CharterNum IS NOT NULL ORDER BY s.AvgScrWrite DESC
+```
+
+标准 SQL：
+
+```sql
+SELECT CharterNum, AvgScrWrite, RANK() OVER (ORDER BY AvgScrWrite DESC) AS WritingScoreRank FROM schools AS T1  INNER JOIN satscores AS T2 ON T1.CDSCode = T2.cds WHERE T2.AvgScrWrite > 499 AND CharterNum is not null
+```
+
+- 预测执行：成功，50 行
+- 标准执行：成功，50 行
+
+### question_id=18
+
+- 数据库：`california_schools`
+- 难度：`simple`
+- 问题：How many schools in Fresno (directly funded) have number of test takers not more than 250?
+- Evidence：-
+
+预测 SQL：
+
+```sql
+SELECT COUNT(DISTINCT s.CDSCode) FROM schools s JOIN satscores t ON t.cds = s.CDSCode WHERE s.City = 'Fresno' AND s.FundingType = 'Directly funded' AND t.NumTstTakr <= 250
+```
+
+标准 SQL：
+
+```sql
+SELECT COUNT(T1.CDSCode) FROM frpm AS T1 INNER JOIN satscores AS T2 ON T1.CDSCode = T2.cds WHERE T1.`Charter Funding Type` = 'Directly funded' AND T1.`County Name` = 'Fresno' AND T2.NumTstTakr <= 250
+```
+
+- 预测执行：成功，1 行
+- 标准执行：成功，1 行
+
+### question_id=24
+
+- 数据库：`california_schools`
+- 难度：`moderate`
+- 问题：Give the names of the schools with the percent eligible for free meals in K-12 is more than 0.1 and test takers whose test score is greater than or equal to 1500?
+- Evidence：Percent eligible for free meals = Free Meal Count (K-12) / Total (Enrollment (K-12)
+
+预测 SQL：
+
+```sql
+SELECT sc.School FROM frpm f JOIN satscores s ON f.CDSCode = s.cds JOIN schools sc ON f.CDSCode = sc.CDSCode WHERE f."Percent (%) Eligible Free (K-12)" > 0.1 AND s.NumGE1500 > 0
+```
+
+标准 SQL：
+
+```sql
+SELECT T2.`School Name` FROM satscores AS T1 INNER JOIN frpm AS T2 ON T1.cds = T2.CDSCode WHERE CAST(T2.`Free Meal Count (K-12)` AS REAL) / T2.`Enrollment (K-12)` > 0.1 AND T1.NumGE1500 > 0
+```
+
+- 预测执行：成功，1068 行
+- 标准执行：成功，1068 行
+
+### question_id=25
+
+- 数据库：`california_schools`
+- 难度：`moderate`
+- 问题：Name schools in Riverside which the average of average math score for SAT is grater than 400, what is the funding type of these schools?
+- Evidence：Average of average math = sum(average math scores) / count(schools).
+
+预测 SQL：
+
+```sql
+SELECT s.School, s.FundingType
+FROM schools s
+JOIN satscores sat ON s.CDSCode = sat.cds
+WHERE s.City = 'Riverside' AND sat.AvgScrMath > 400
+ORDER BY s.School
+```
+
+标准 SQL：
+
+```sql
+SELECT T1.sname, T2.`Charter Funding Type` FROM satscores AS T1 INNER JOIN frpm AS T2 ON T1.cds = T2.CDSCode WHERE T2.`District Name` LIKE 'Riverside%' GROUP BY T1.sname, T2.`Charter Funding Type` HAVING CAST(SUM(T1.AvgScrMath) AS REAL) / COUNT(T1.cds) > 400
+```
+
+- 预测执行：成功，9 行
+- 标准执行：成功，6 行
+
+### question_id=26
+
+- 数据库：`california_schools`
+- 难度：`moderate`
+- 问题：State the names and full communication address of high schools in Monterey which has more than 800 free or reduced price meals for ages 15-17?
+- Evidence：Full communication address should include Street, City, State and zip code if any.
+
+预测 SQL：
+
+```sql
+SELECT s.School, s.Street, s.City, s.State, s.Zip
+FROM schools s
+JOIN frpm f ON s.CDSCode = f.CDSCode
+WHERE s.County = 'Monterey'
+  AND s.SOCType = 'High Schools (Public)'
+  AND f."FRPM Count (Ages 5-17)" > 800
+ORDER BY f."FRPM Count (Ages 5-17)" DESC
+```
+
+标准 SQL：
+
+```sql
+SELECT T1.`School Name`, T2.Street, T2.City, T2.State, T2.Zip FROM frpm AS T1 INNER JOIN schools AS T2 ON T1.CDSCode = T2.CDSCode WHERE T2.County = 'Monterey' AND T1.`Free Meal Count (Ages 5-17)` > 800 AND T1.`School Type` = 'High Schools (Public)'
+```
+
+- 预测执行：成功，6 行
+- 标准执行：成功，5 行
+
+### question_id=27
+
+- 数据库：`california_schools`
+- 难度：`moderate`
+- 问题：What is the average score in writing for the schools that were opened after 1991 or closed before 2000? List the school names along with the score. Also, list the communication number of the schools if there is any.
+- Evidence：Communication number refers to phone number.
+
+预测 SQL：
+
+```sql
+SELECT s.School, sc.AvgScrWrite, s.Phone FROM schools s JOIN satscores sc ON sc.cds = s.CDSCode WHERE (s.OpenDate > '1991-12-31' OR s.ClosedDate < '2000-01-01') ORDER BY s.School
+```
+
+标准 SQL：
+
+```sql
+SELECT T2.School, T1.AvgScrWrite, T2.Phone FROM schools AS T2 LEFT JOIN satscores AS T1 ON T2.CDSCode = T1.cds WHERE strftime('%Y', T2.OpenDate) > '1991' OR strftime('%Y', T2.ClosedDate) < '2000'
+```
+
+- 预测执行：成功，749 行
+- 标准执行：成功，8574 行
+
+### question_id=28
+
+- 数据库：`california_schools`
+- 难度：`challenging`
+- 问题：Consider the average difference between K-12 enrollment and 15-17 enrollment of schools that are locally funded, list the names and DOC type of schools which has a difference above this average.
+- Evidence：Difference between K-12 enrollment and 15-17 enrollment can be computed by `Enrollment (K-12)` - `Enrollment (Ages 5-17)`
+
+预测 SQL：
+
+```sql
+WITH diffs AS (SELECT s.School, s.DOCType, (f."Enrollment (K-12)" - f."Enrollment (Ages 5-17)") AS diff FROM frpm f JOIN schools s ON f.CDSCode = s.CDSCode WHERE f."Charter Funding Type" = 'Locally funded') SELECT School, DOCType FROM diffs WHERE diff > (SELECT AVG(diff) FROM diffs)
+```
+
+标准 SQL：
+
+```sql
+SELECT T2.School, T2.DOC FROM frpm AS T1 INNER JOIN schools AS T2 ON T1.CDSCode = T2.CDSCode WHERE T2.FundingType = 'Locally funded' AND (T1.`Enrollment (K-12)` - T1.`Enrollment (Ages 5-17)`) > (SELECT AVG(T3.`Enrollment (K-12)` - T3.`Enrollment (Ages 5-17)`) FROM frpm AS T3 INNER JOIN schools AS T4 ON T3.CDSCode = T4.CDSCode WHERE T4.FundingType = 'Locally funded')
+```
+
+- 预测执行：成功，49 行
+- 标准执行：成功，57 行
+
+### question_id=33
+
+- 数据库：`california_schools`
+- 难度：`moderate`
+- 问题：If there are any, what are the websites address of the schools with a free meal count of 1,900-2,000 to students aged 5-17? Include the name of the school.
+- Evidence：-
+
+预测 SQL：
+
+```sql
+SELECT s.School, s.Website FROM frpm f JOIN schools s ON f.CDSCode = s.CDSCode WHERE f."Free Meal Count (Ages 5-17)" BETWEEN 1900 AND 2000
+```
+
+标准 SQL：
+
+```sql
+SELECT T2.Website, T1.`School Name` FROM frpm AS T1 INNER JOIN schools AS T2 ON T1.CDSCode = T2.CDSCode WHERE T1.`Free Meal Count (Ages 5-17)` BETWEEN 1900 AND 2000 AND T2.Website IS NOT NULL
+```
+
+- 预测执行：成功，3 行
+- 标准执行：成功，2 行
+
+### question_id=36
+
+- 数据库：`california_schools`
+- 难度：`challenging`
+- 问题：Under whose administration is the school with the highest number of students scoring 1500 or more on the SAT? Indicate their full names.
+- Evidence：full name means first name, last name; There are at most 3 administrators for each school; SAT Scores are greater or equal to 1500 refers to NumGE1500
+
+预测 SQL：
+
+```sql
+WITH top AS (
+  SELECT cds FROM satscores ORDER BY NumGE1500 DESC LIMIT 1
+)
+SELECT TRIM(sc.AdmFName1 || ' ' || sc.AdmLName1) AS full_name
+FROM schools sc
+WHERE sc.CDSCode = (SELECT cds FROM top)
+```
+
+标准 SQL：
+
+```sql
+SELECT T2.AdmFName1, T2.AdmLName1, T2.AdmFName2, T2.AdmLName2, T2.AdmFName3, T2.AdmLName3 FROM satscores AS T1 INNER JOIN schools AS T2 ON T1.cds = T2.CDSCode ORDER BY T1.NumGE1500 DESC LIMIT 1
+```
+
+- 预测执行：成功，1 行
+- 标准执行：成功，1 行
+
+### question_id=37
+
+- 数据库：`california_schools`
+- 难度：`moderate`
+- 问题：What is the complete address of the school with the lowest excellence rate? Indicate the Street, City, Zip and State.
+- Evidence：Execellence Rate = NumGE1500 / NumTstTakr; complete address has Street, City, State, Zip code
+
+预测 SQL：
+
+```sql
+SELECT sc.Street, sc.City, sc.Zip, sc.State
+FROM schools sc
+JOIN satscores s ON sc.CDSCode = s.cds
+ORDER BY s.NumGE1500 * 1.0 / s.NumTstTakr ASC
+LIMIT 1
+```
+
+标准 SQL：
+
+```sql
+SELECT T2.Street, T2.City, T2.State, T2.Zip FROM satscores AS T1 INNER JOIN schools AS T2 ON T1.cds = T2.CDSCode ORDER BY CAST(T1.NumGE1500 AS REAL) / T1.NumTstTakr ASC LIMIT 1
+```
+
+- 预测执行：成功，1 行
+- 标准执行：成功，1 行
+
+### question_id=41
+
+- 数据库：`california_schools`
+- 难度：`simple`
+- 问题：List the names of virtual schools that are among the top 5 in their respective counties based on average reading scores.
+- Evidence：Exclusively virtual refers to Virtual = 'F'; respective counties means PARTITION BY County
+
+预测 SQL：
+
+```sql
+WITH ranked AS (
+  SELECT s.School AS name,
+         ROW_NUMBER() OVER (PARTITION BY s.County ORDER BY sc.AvgScrRead DESC) AS rn
+  FROM schools s
+  JOIN satscores sc ON sc.cds = s.CDSCode
+  WHERE s.Virtual = 'F'
+)
+SELECT name FROM ranked WHERE rn <= 5
+```
+
+标准 SQL：
+
+```sql
+SELECT School FROM (SELECT T2.School,T1.AvgScrRead, RANK() OVER (PARTITION BY T2.County ORDER BY T1.AvgScrRead DESC) AS rnk FROM satscores AS T1 INNER JOIN schools AS T2 ON T1.cds = T2.CDSCode WHERE T2.Virtual = 'F' ) ranked_schools WHERE rnk <= 5
+```
+
+- 预测执行：成功，31 行
+- 标准执行：成功，34 行
+
+### question_id=43
+
+- 数据库：`california_schools`
+- 难度：`moderate`
+- 问题：What is the average math score of the school with the lowest average score for all subjects, and in which county is it located?
+- Evidence：Average score for all subjects can be computed by AvgScrMath + AvgScrRead + AvgScrWrite
+
+预测 SQL：
+
+```sql
+SELECT AvgScrMath, cname FROM satscores ORDER BY (AvgScrMath + AvgScrRead + AvgScrWrite) ASC NULLS LAST LIMIT 1
+```
+
+标准 SQL：
+
+```sql
+SELECT T1.AvgScrMath, T2.County FROM satscores AS T1 INNER JOIN schools AS T2 ON T1.cds = T2.CDSCode WHERE T1.AvgScrMath IS NOT NULL ORDER BY T1.AvgScrMath + T1.AvgScrRead + T1.AvgScrWrite ASC LIMIT 1
+```
+
+- 预测执行：成功，1 行
+- 标准执行：成功，1 行
+
+### question_id=49
+
+- 数据库：`california_schools`
+- 难度：`moderate`
+- 问题：Which different county has the most number of closed schools? Please provide the name of each school as well as the closure date.
+- Evidence：Closure date and closed date are synonyms; 'Closed' was mentioned in schools.StatusType.
+
+预测 SQL：
+
+```sql
+SELECT School, ClosedDate FROM schools WHERE StatusType = 'Closed' AND County = (SELECT County FROM schools WHERE StatusType = 'Closed' GROUP BY County ORDER BY COUNT(*) DESC LIMIT 1)
+```
+
+标准 SQL：
+
+```sql
+SELECT DISTINCT County, School, ClosedDate FROM schools WHERE County = ( SELECT County FROM schools WHERE StatusType = 'Closed' GROUP BY County ORDER BY COUNT(School) DESC LIMIT 1 ) AND StatusType = 'Closed' AND school IS NOT NULL
+```
+
+- 预测执行：成功，879 行
+- 标准执行：成功，858 行
+
+### question_id=51
+
+- 数据库：`california_schools`
+- 难度：`simple`
+- 问题：In which mailing street address can you find the school that has the lowest average score in reading? Also give the school's name.
+- Evidence：-
+
+预测 SQL：
+
+```sql
+SELECT sc.MailStreet, sc.School FROM schools sc WHERE sc.School = (SELECT sname FROM satscores WHERE AvgScrRead = (SELECT MIN(AvgScrRead) FROM satscores))
+```
+
+标准 SQL：
+
+```sql
+SELECT T2.MailStreet, T2.School FROM satscores AS T1 INNER JOIN schools AS T2 ON T1.cds = T2.CDSCode WHERE T1.AvgScrRead IS NOT NULL ORDER BY T1.AvgScrRead ASC LIMIT 1
+```
+
+- 预测执行：成功，1 行
+- 标准执行：成功，1 行
+
+### question_id=53
+
+- 数据库：`california_schools`
+- 难度：`simple`
+- 问题：How many test takers are there at the school/s whose mailing city address is in Fresno?
+- Evidence：-
+
+预测 SQL：
+
+```sql
+SELECT SUM(s.NumTstTakr) AS NumTstTakr FROM satscores s JOIN schools sc ON s.cds = sc.CDSCode WHERE sc.MailCity = 'Fresno'
+```
+
+标准 SQL：
+
+```sql
+SELECT T1.NumTstTakr FROM satscores AS T1 INNER JOIN schools AS T2 ON T1.cds = T2.CDSCode WHERE T2.MailCity = 'Fresno'
+```
+
+- 预测执行：成功，1 行
+- 标准执行：成功，32 行
+
+### question_id=54
+
+- 数据库：`california_schools`
+- 难度：`simple`
+- 问题：Please specify all of the schools and their related mailing zip codes that are under Avetik Atoian's administration.
+- Evidence：-
+
+预测 SQL：
+
+```sql
+SELECT School, MailZip FROM schools WHERE (AdmFName1 = 'Avetik' AND AdmLName1 = 'Atoian') OR (AdmFName2 = 'Avetik' AND AdmLName2 = 'Atoian')
+```
+
+标准 SQL：
+
+```sql
+SELECT School, MailZip FROM schools WHERE AdmFName1 = 'Avetik' AND AdmLName1 = 'Atoian'
+```
+
+- 预测执行：成功，5 行
+- 标准执行：成功，1 行
+
+### question_id=63
+
+- 数据库：`california_schools`
+- 难度：`simple`
+- 问题：In chartered schools with charter number 00D2, what are the names of all the administrators? Include the name of the school and the city to which it belongs
+- Evidence：Chartered schools refer to Charter = 1 in the table schools; Full name refers to first name, last name
+
+预测 SQL：
+
+```sql
+SELECT (AdmFName1 || ' ' || AdmLName1) AS AdministratorName, School, City FROM schools WHERE Charter = 1 AND CharterNum = '00D2'
+```
+
+标准 SQL：
+
+```sql
+SELECT AdmFName1, AdmLName1, School, City FROM schools WHERE Charter = 1 AND CharterNum = '00D2'
+```
+
+- 预测执行：成功，8 行
+- 标准执行：成功，8 行
+
+### question_id=65
+
+- 数据库：`california_schools`
+- 难度：`moderate`
+- 问题：What is the ratio in percentage of Santa Clara County schools that are locally funded compared to all other types of charter school funding?
+- Evidence：Ratio in percentage = (count(locally funded schools in Santa Clara) / count(all funding type schools in Santa Clara) * 100%
+
+预测 SQL：
+
+```sql
+SELECT ROUND(100.0 * COUNT(CASE WHEN FundingType = 'Locally funded' THEN 1 END) / COUNT(CASE WHEN FundingType IN ('Locally funded', 'Directly funded', 'Not in CS funding model') THEN 1 END), 2) AS ratio FROM schools WHERE County = 'Santa Clara' AND Charter = 1
+```
+
+标准 SQL：
+
+```sql
+SELECT CAST(SUM(CASE WHEN FundingType = 'Locally funded' THEN 1 ELSE 0 END) AS REAL) * 100 / SUM(CASE WHEN FundingType != 'Locally funded' THEN 1 ELSE 0 END) FROM schools WHERE County = 'Santa Clara' AND Charter = 1
+```
+
+- 预测执行：成功，1 行
+- 标准执行：成功，1 行
+
+### question_id=71
+
+- 数据库：`california_schools`
+- 难度：`simple`
+- 问题：What is the district code for the School that does not offer a magnet program in the city of Fresno?
+- Evidence：When magent is equal to 0 in the database, it means ths school doesn't offer a magnet program.
+
+预测 SQL：
+
+```sql
+SELECT NCESDist FROM schools WHERE City = 'Fresno' AND Magnet = 0
+```
+
+标准 SQL：
+
+```sql
+SELECT T1.`District Code` FROM frpm AS T1 INNER JOIN schools AS T2 ON T1.CDSCode = T2.CDSCode WHERE T2.City = 'Fresno' AND T2.Magnet = 0
+```
+
+- 预测执行：成功，163 行
+- 标准执行：成功，151 行
+
+### question_id=72
+
+- 数据库：`california_schools`
+- 难度：`moderate`
+- 问题：How many students from the ages of 5 to 17 are enrolled at the State Special School school in Fremont for the 2014-2015 academic year?
+- Evidence：State Special School means EdOpsCode = 'SSS'
+
+预测 SQL：
+
+```sql
+SELECT f."Enrollment (Ages 5-17)" FROM frpm f JOIN schools s ON f.CDSCode = s.CDSCode WHERE s.City = 'Fremont' AND s.EdOpsCode = 'SSS' AND s.School = 'California School for the Deaf-Fremont' AND f."Academic Year" = '2014-2015'
+```
+
+标准 SQL：
+
+```sql
+SELECT T1.`Enrollment (Ages 5-17)` FROM frpm AS T1 INNER JOIN schools AS T2 ON T1.CDSCode = T2.CDSCode WHERE T2.EdOpsCode = 'SSS' AND T2.City = 'Fremont' AND T1.`Academic Year` BETWEEN 2014 AND 2015
+```
+
+- 预测执行：成功，1 行
+- 标准执行：成功，2 行
+
+### question_id=81
+
+- 数据库：`california_schools`
+- 难度：`moderate`
+- 问题：In which city can you find the school in the state of California with the lowest latitude coordinates and what is its lowest grade? Indicate the school name.
+- Evidence：State of California refers to state = 'CA'
+
+预测 SQL：
+
+```sql
+SELECT s.City, f.`Low Grade` AS LowestGrade, s.School FROM schools s JOIN frpm f ON s.CDSCode = f.CDSCode WHERE s.State = 'CA' ORDER BY COALESCE(s.Latitude, 999) ASC LIMIT 1
+```
+
+标准 SQL：
+
+```sql
+SELECT T2.City, T1.`Low Grade`, T1.`School Name` FROM frpm AS T1 INNER JOIN schools AS T2 ON T1.CDSCode = T2.CDSCode WHERE T2.State = 'CA' ORDER BY T2.Latitude ASC LIMIT 1
+```
+
+- 预测执行：成功，1 行
+- 标准执行：成功，1 行
+
+### question_id=83
+
+- 数据库：`california_schools`
+- 难度：`challenging`
+- 问题：Of the schools that offers a magnet program serving a grade span of Kindergarten to 8th grade, how many offers Multiple Provision Types? List the number of cities that offers a Kindergarten to 8th grade span and indicate how many schools are there serving such grade span for each city.
+- Evidence：Kindergarten to 8th grade refers to K-8; 'Offers a magnet program' means Magnet = 1; Multiple Provision Types refers to `NSLP Provision Status` = 'Multiple Provision Types'
+
+预测 SQL：
+
+```sql
+SELECT COUNT(*) AS cnt FROM schools s JOIN frpm f ON s.CDSCode = f.CDSCode WHERE s.GSserved = 'K-8' AND s.Magnet = 1 AND f."NSLP Provision Status" = 'Multiple Provision Types' UNION ALL SELECT COUNT(*) FROM schools WHERE GSserved = 'K-8' GROUP BY City
+```
+
+标准 SQL：
+
+```sql
+SELECT T2.City, COUNT(T2.CDSCode) FROM frpm AS T1 INNER JOIN schools AS T2 ON T1.CDSCode = T2.CDSCode WHERE T2.Magnet = 1 AND T2.GSoffered = 'K-8' AND T1.`NSLP Provision Status` = 'Multiple Provision Types' GROUP BY T2.City
+```
+
+- 预测执行：成功，456 行
+- 标准执行：成功，1 行
+
+### question_id=84
+
+- 数据库：`california_schools`
+- 难度：`simple`
+- 问题：What are the two most common first names among the school administrators? Indicate the district to which they administer.
+- Evidence：-
+
+预测 SQL：
+
+```sql
+SELECT AdmFName1, District FROM schools WHERE AdmFName1 <> '' GROUP BY AdmFName1, District ORDER BY COUNT(*) DESC LIMIT 2
+```
+
+标准 SQL：
+
+```sql
+SELECT DISTINCT T1.AdmFName1, T1.District FROM schools AS T1 INNER JOIN ( SELECT admfname1 FROM schools GROUP BY admfname1 ORDER BY COUNT(admfname1) DESC LIMIT 2 ) AS T2 ON T1.AdmFName1 = T2.admfname1
+```
+
+- 预测执行：成功，2 行
+- 标准执行：成功，215 行
+
+### question_id=85
+
+- 数据库：`california_schools`
+- 难度：`moderate`
+- 问题：What is the Percent (%) Eligible Free (K-12) in the school administered by an administrator whose first name is Alusine. List the district code of the school.
+- Evidence：Percent (%) Eligible Free (K-12) = `Free Meal Count (K-12)` / `Enrollment (K-12)` * 100%
+
+预测 SQL：
+
+```sql
+SELECT f.`Percent (%) Eligible Free (K-12)`, f.`District Code` FROM schools s JOIN frpm f ON s.CDSCode = f.CDSCode WHERE s.AdmFName1 = 'Alusine'
+```
+
+标准 SQL：
+
+```sql
+SELECT T1.`Free Meal Count (K-12)` * 100 / T1.`Enrollment (K-12)`, T1.`District Code` FROM frpm AS T1 INNER JOIN schools AS T2 ON T1.CDSCode = T2.CDSCode WHERE T2.AdmFName1 = 'Alusine'
+```
+
+- 预测执行：成功，1 行
+- 标准执行：成功，1 行
+
+### question_id=88
+
+- 数据库：`california_schools`
+- 难度：`simple`
+- 问题：What is the administrator's email address for the school with the highest number of test takers who received SAT scores of at least 1500?Provide the name of the school.
+- Evidence：-
+
+预测 SQL：
+
+```sql
+SELECT sc.AdmEmail1, sc.School FROM satscores st JOIN schools sc ON st.cds = sc.CDSCode WHERE st.rtype = 'S' AND st.NumGE1500 = (SELECT MAX(NumGE1500) FROM satscores WHERE rtype = 'S')
+```
+
+标准 SQL：
+
+```sql
+SELECT T2.AdmEmail1, T2.School FROM satscores AS T1 INNER JOIN schools AS T2 ON T1.cds = T2.CDSCode ORDER BY T1.NumGE1500 DESC LIMIT 1
+```
+
+- 预测执行：成功，1 行
+- 标准执行：成功，1 行
+
+### question_id=94
+
+- 数据库：`financial`
+- 难度：`challenging`
+- 问题：List out the account numbers of female clients who are oldest and has lowest average salary, calculate the gap between this lowest average salary with the highest average salary?
+- Evidence：Female means gender = 'F'; A11 refers to average salary; Gap = highest average salary - lowest average salary; If the person A's birthdate > B's birthdate, it means that person B is order than person A.
+
+预测 SQL：
+
+```sql
+SELECT dp.account_id, (SELECT MAX(A11) FROM district) - (SELECT A11 FROM district WHERE district_id = (SELECT district_id FROM client WHERE gender='F' AND birth_date = (SELECT MIN(birth_date) FROM client WHERE gender='F'))) AS gap FROM disp dp JOIN client c ON dp.client_id = c.client_id WHERE c.gender='F' AND c.birth_date = (SELECT MIN(birth_date) FROM client WHERE gender='F')
+```
+
+标准 SQL：
+
+```sql
+SELECT T1.account_id , ( SELECT MAX(A11) - MIN(A11) FROM district ) FROM account AS T1 INNER JOIN district AS T2 ON T1.district_id = T2.district_id INNER JOIN disp AS T3 ON T1.account_id = T3.account_id INNER JOIN client AS T4 ON T3.client_id = T4.client_id WHERE T2.district_id = ( SELECT district_id FROM client WHERE gender = 'F' ORDER BY birth_date ASC LIMIT 1 ) ORDER BY T2.A11 DESC LIMIT 1
+```
+
+- 预测执行：成功，1 行
+- 标准执行：成功，1 行
+
+### question_id=95
+
+- 数据库：`financial`
+- 难度：`moderate`
+- 问题：List out the account numbers of clients who are youngest and have highest average salary?
+- Evidence：If the person A's birthdate < B's birthdate, it means that person B is younger than person A; A11 refers to average salary
+
+预测 SQL：
+
+```sql
+SELECT account_id
+FROM disp
+WHERE client_id IN (
+    SELECT c.client_id
+    FROM client c
+    JOIN district d ON c.district_id = d.district_id
+    WHERE d.A11 = (SELECT MAX(A11) FROM district)
+      AND c.birth_date = (
+          SELECT MAX(c2.birth_date)
+          FROM client c2
+          JOIN district d2 ON c2.district_id = d2.district_id
+          WHERE d2.A11 = (SELECT MAX(A11) FROM district)
+      )
+)
+```
+
+标准 SQL：
+
+```sql
+SELECT T1.account_id  FROM account AS T1 INNER JOIN disp AS T2 ON T1.account_id = T2.account_id INNER JOIN client AS T3 ON T2.client_id = T3.client_id INNER JOIN district AS T4 on T4.district_id = T1.district_id WHERE T2.client_id = ( SELECT client_id FROM client ORDER BY birth_date DESC LIMIT 1) GROUP BY T4.A11, T1.account_id
+```
+
+- 预测执行：成功，1 行
+- 标准执行：成功，1 行
+
+### question_id=101
+
+- 数据库：`financial`
+- 难度：`simple`
+- 问题：List out the accounts who have the earliest trading date in 1995 ?
+- Evidence：-
+
+预测 SQL：
+
+```sql
+SELECT DISTINCT account_id FROM trans WHERE date = (SELECT MIN(date) FROM trans WHERE date >= '1995-01-01' AND date < '1996-01-01') ORDER BY account_id
+```
+
+标准 SQL：
+
+```sql
+SELECT account_id FROM trans WHERE STRFTIME('%Y', date) = '1995' ORDER BY date ASC LIMIT 1
+```
+
+- 预测执行：成功，315 行
+- 标准执行：成功，1 行
+
+### question_id=102
+
+- 数据库：`financial`
+- 难度：`simple`
+- 问题：State different accounts who have account opening date before 1997 and own an amount of money greater than 3000USD
+- Evidence：-
+
+预测 SQL：
+
+```sql
+SELECT DISTINCT a.account_id FROM account a JOIN loan l ON a.account_id = l.account_id WHERE a.date < '1997-01-01' AND l.amount > 3000 ORDER BY a.account_id
+```
+
+标准 SQL：
+
+```sql
+SELECT DISTINCT T2.account_id FROM trans AS T1 INNER JOIN account AS T2 ON T1.account_id = T2.account_id WHERE STRFTIME('%Y', T2.date) < '1997' AND T1.amount > 3000
+```
+
+- 预测执行：成功，560 行
+- 标准执行：成功，3591 行
+
+### question_id=107
+
+- 数据库：`financial`
+- 难度：`simple`
+- 问题：What is the gender of the oldest client who opened his/her account in the highest average salary branch?
+- Evidence：Earlier birthdate refers to older age; A11 refers to average salary
+
+预测 SQL：
+
+```sql
+SELECT c.gender FROM client c JOIN disp dp ON dp.client_id = c.client_id JOIN account a ON a.account_id = dp.account_id WHERE a.district_id = (SELECT district_id FROM district ORDER BY A11 DESC LIMIT 1) ORDER BY c.birth_date ASC LIMIT 1
+```
+
+标准 SQL：
+
+```sql
+SELECT T2.gender FROM district AS T1 INNER JOIN client AS T2 ON T1.district_id = T2.district_id ORDER BY T1.A11 DESC, T2.birth_date ASC LIMIT 1
+```
+
+- 预测执行：成功，1 行
+- 标准执行：成功，1 行
+
+### question_id=109
+
+- 数据库：`financial`
+- 难度：`simple`
+- 问题：How many clients opened their accounts in Jesenik branch were women?
+- Evidence：A2 has region names; Woman and female share the same meaning; female refers to gender = 'F'
+
+预测 SQL：
+
+```sql
+SELECT COUNT(DISTINCT c.client_id) AS cnt FROM client c JOIN disp d ON c.client_id = d.client_id JOIN account a ON d.account_id = a.account_id JOIN district di ON a.district_id = di.district_id WHERE di.A2 = 'Jesenik' AND c.gender = 'F'
+```
+
+标准 SQL：
+
+```sql
+SELECT COUNT(T1.client_id) FROM client AS T1 INNER JOIN district AS T2 ON T1.district_id = T2.district_id WHERE T1.gender = 'F' AND T2.A2 = 'Jesenik'
+```
+
+- 预测执行：成功，1 行
+- 标准执行：成功，1 行
+
+### question_id=110
+
+- 数据库：`financial`
+- 难度：`simple`
+- 问题：What is the disposition id of the client who made 5100 USD transaction in 1998/9/2?
+- Evidence：-
+
+预测 SQL：
+
+```sql
+SELECT d.disp_id FROM trans t JOIN disp d ON t.account_id = d.account_id WHERE t.amount = 5100 AND t.date = '1998-09-02'
+```
+
+标准 SQL：
+
+```sql
+SELECT T1.disp_id FROM disp AS T1 INNER JOIN account AS T2 ON T1.account_id = T2.account_id INNER JOIN trans AS T3 ON T2.account_id = T3.account_id WHERE T3.date='1997-08-20' AND T3.amount = 5100
+```
+
+- 预测执行：成功，4 行
+- 标准执行：成功，1 行
+
+### question_id=115
+
+- 数据库：`financial`
+- 难度：`challenging`
+- 问题：For the branch which located in the south Bohemia with biggest number of inhabitants, what is the percentage of the male clients?
+- Evidence：Percentage of the male clients = DIVIDE(COUNT(male clients), COUNT(clients)) * 100; Male refers to gender = 'M', A3 is the region name. A4 contains the information about inhabitants.
+
+预测 SQL：
+
+```sql
+SELECT CAST(100.0 * SUM(CASE WHEN c.gender = 'M' THEN 1 ELSE 0 END) / COUNT(*) AS REAL) AS percentage FROM client c WHERE c.district_id = (SELECT district_id FROM district WHERE A3 = 'south Bohemia' ORDER BY LENGTH(A4) DESC, A4 DESC LIMIT 1)
+```
+
+标准 SQL：
+
+```sql
+SELECT CAST(SUM(T1.gender = 'M') AS REAL) * 100 / COUNT(T1.client_id) FROM client AS T1 INNER JOIN district AS T2 ON T1.district_id = T2.district_id WHERE T2.A3 = 'south Bohemia' GROUP BY T2.A4 ORDER BY T2.A4 DESC LIMIT 1
+```
+
+- 预测执行：成功，1 行
+- 标准执行：成功，1 行
+
+### question_id=118
+
+- 数据库：`financial`
+- 难度：`moderate`
+- 问题：For loan amount less than USD100,000, what is the percentage of accounts that is still running with no issue.
+- Evidence：Status = 'C' stands for running contract, ok so far; Percentage of accounts by condition = [(total(amount) & condition) / (total amount)] * 100.
+
+预测 SQL：
+
+```sql
+SELECT ROUND(100.0 * SUM(CASE WHEN status = 'C' THEN amount ELSE 0 END) / SUM(amount), 2) AS percentage FROM loan WHERE amount < 100000
+```
+
+标准 SQL：
+
+```sql
+SELECT CAST(SUM(status = 'C') AS REAL) * 100 / COUNT(account_id) FROM loan WHERE amount < 100000
+```
+
+- 预测执行：成功，1 行
+- 标准执行：成功，1 行
