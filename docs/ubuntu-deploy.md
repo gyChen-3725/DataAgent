@@ -68,11 +68,16 @@ sudo cp .env.example .env
 sudo chmod 600 .env
 sudo nano .env
 sudo docker compose config --quiet
+sudo docker compose pull mysql
+sudo docker compose pull redis
+sudo docker compose pull pgvector
 sudo docker compose up -d --build
 sudo docker compose ps -a
 ```
 
 把 `.env` 中 `MYSQL_ROOT_PASSWORD`、`MYSQL_PASSWORD`、`REDIS_PASSWORD`、`POSTGRES_PASSWORD`、`MINIO_ROOT_PASSWORD` 的示例值全部替换。默认端口绑定在服务器的 `127.0.0.1`。`config --quiet` 只校验配置；普通 `config` 会显示展开后的密码。
+
+先分别拉取 MySQL、Redis 和 pgvector，可单独看清各镜像的错误。MinIO 社区版已改为[源码分发](https://github.com/minio/minio/blob/master/README.md#source-only-distribution)，这里从固定的上游版本构建 MinIO 服务端和 `mc` 客户端，不再依赖 Quay 镜像。首次 Go 构建需要较长时间和较多磁盘空间。如果 Docker Hub 基础镜像或 Go 模块也无法访问，应先排查服务器到对应站点的网络连接，不能把 `Interrupted` 当作镜像不存在。
 
 首次启动会将 `infra/sql/init.sql` 导入全新的 MySQL 数据卷，并在 PostgreSQL 中创建 `vector` 扩展。`minio-init` 是一次性任务，显示 `Exited (0)` 正常；其余服务应逐步变成 `healthy`。数据保存在 Docker 命名卷中。
 
@@ -150,4 +155,4 @@ sudo systemctl start dataagent
 sudo journalctl -u dataagent -n 100 --no-pager
 ```
 
-只更新依赖服务：更新 `infra/compose.yaml` 或镜像版本后，在 `/opt/dataagent/infra` 中运行 `sudo docker compose pull`、`sudo docker compose up -d --build`。`sudo docker compose down` 会删除容器和网络，保留命名卷；`down -v` 会删除数据库和对象存储数据，不要在保留数据的部署中执行。MySQL 和 PostgreSQL 初始化 SQL 只在数据卷首次为空时执行；修改 SQL 后重新启动容器不会更新已有数据库。参见 [MySQL 初始化说明](https://github.com/docker-library/docs/blob/master/mysql/content.md)和 [PostgreSQL 初始化说明](https://github.com/docker-library/docs/blob/master/postgres/README.md)。
+只更新依赖服务：更新 `infra/compose.yaml` 或镜像版本后，在 `/opt/dataagent/infra` 中分别拉取 MySQL、Redis、pgvector，再运行 `sudo docker compose up -d --build`。`sudo docker compose down` 会删除容器和网络，保留命名卷；`down -v` 会删除数据库和对象存储数据，不要在保留数据的部署中执行。MySQL 和 PostgreSQL 初始化 SQL 只在数据卷首次为空时执行；修改 SQL 后重新启动容器不会更新已有数据库。参见 [MySQL 初始化说明](https://github.com/docker-library/docs/blob/master/mysql/content.md)和 [PostgreSQL 初始化说明](https://github.com/docker-library/docs/blob/master/postgres/README.md)。

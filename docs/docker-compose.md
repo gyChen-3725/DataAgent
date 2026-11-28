@@ -44,7 +44,7 @@ docker compose up -d --build
 docker compose ps -a
 ```
 
-首次启动会下载镜像、构建图表和 MinIO 初始化镜像，并导入 `infra/sql/init.sql`，可能需要几分钟。`minio-init` 退出码为 `0` 是正常的；其余服务应显示 `healthy`。`depends_on` 配合健康检查让初始化任务等 MinIO 可用后再执行。
+首次启动会下载 MySQL、Redis、pgvector、Go 和 Alpine 基础镜像，并从固定的上游源码版本构建 MinIO 服务端与 `mc` 客户端，同时构建图表服务，再导入 `infra/sql/init.sql`。首次 Go 构建需要较长时间和较多磁盘空间。`minio-init` 退出码为 `0` 是正常的；其余服务应显示 `healthy`。`depends_on` 配合健康检查让初始化任务等 MinIO 可用后再执行。
 
 逐项验证：
 
