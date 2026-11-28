@@ -60,6 +60,8 @@ services:
   minio:
     build:
       context: ./docker/minio
+      args:
+        GOPROXY: ${GOPROXY:-https://goproxy.cn,direct}
     command: server /data --address ":19000" --console-address ":19001"
     environment:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:?Set MINIO_ROOT_USER in .env}
@@ -82,6 +84,8 @@ services:
   minio-init:
     build:
       context: ./docker/minio-init
+      args:
+        GOPROXY: ${GOPROXY:-https://goproxy.cn,direct}
     entrypoint: ["/bin/sh", "-ec"]
     command:
       - |
@@ -100,6 +104,8 @@ services:
   mcp-echarts:
     build:
       context: ./docker/mcp-echarts
+      args:
+        NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmmirror.com}
     environment:
       MINIO_ENDPOINT: localhost
       MINIO_PORT: "19000"
