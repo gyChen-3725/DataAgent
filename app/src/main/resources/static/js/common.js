@@ -387,7 +387,7 @@
         }
 
         const navHtml = navItems.map(item =>
-            `<a href="${item.href}" class="da-nav-link ${opts.active === item.key ? 'active' : ''}">
+            `<a href="${item.href}" class="da-nav-link ${opts.active === item.key ? 'active' : ''}" title="${item.text}">
                 <i class="fas ${item.icon}"></i><span>${item.text}</span>
             </a>`
         ).join('');

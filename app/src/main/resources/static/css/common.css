@@ -2168,6 +2168,8 @@ body {
 /* 整体布局：flex 纵向 → header / body / footer */
 #da-app {
     height: 100vh;
+    /* 移动浏览器地址栏伸缩时 100vh 会大于可视区，优先用动态视口高度 */
+    height: 100dvh;
     display: flex;
     flex-direction: column;
     overflow: hidden;
@@ -2482,4 +2484,70 @@ body {
 /* 响应式：小屏隐藏侧栏 */
 @media (max-width: 900px) {
     .da-sidebar { display: none; }
+}
+
+/* ========================================================== */
+/* 移动端适配（≤768px）：单行顶栏、压缩留白、避开底部安全区      */
+/* ========================================================== */
+@media (max-width: 768px) {
+    /* 顶栏保持单行，避免折成三行吃掉半屏高度 */
+    .da-header {
+        flex-wrap: nowrap;
+        height: 52px;
+        padding: 0 10px;
+        gap: 8px;
+    }
+
+    .da-badge { display: none; }
+    .da-title { font-size: 15px; }
+
+    .da-header-nav {
+        margin-left: 2px;
+        gap: 2px;
+        min-width: 0;
+        overflow-x: auto;
+        scrollbar-width: none;
+    }
+
+    .da-header-nav::-webkit-scrollbar { display: none; }
+
+    .da-nav-link { padding: 0 8px; }
+    .da-header-actions { gap: 4px; }
+
+    /* 显示名可能很长（如"王大锤(超级管理员)"），小屏只留头像 */
+    .da-user-name,
+    .da-user-menu > .fa-chevron-down { display: none; }
+
+    /* 空状态：缩小字号与上下留白 */
+    .da-empty { padding: 28px 12px; }
+    .da-empty-greeting { font-size: 21px; margin-bottom: 20px; }
+
+    .da-suggestions { gap: 10px; }
+    .da-suggestion-item { padding: 12px; font-size: 13px; }
+
+    /* 输入区：留出 iOS 底部安全区，字号 16px 避免聚焦时页面缩放 */
+    .da-footer {
+        padding: 6px 12px calc(12px + env(safe-area-inset-bottom, 0px));
+    }
+
+    .da-input-wrap {
+        border-radius: 16px;
+        padding: 8px 10px 6px;
+    }
+
+    .da-input-wrap textarea {
+        font-size: 16px;
+        max-height: 120px;
+    }
+}
+
+/* 窄屏（≤480px）：导航只留图标，把宽度让给输入区 */
+@media (max-width: 480px) {
+    .da-nav-link span { display: none; }
+    .da-empty-greeting { font-size: 19px; }
+}
+
+/* 超窄屏（≤380px）：只保留 logo */
+@media (max-width: 380px) {
+    .da-title { display: none; }
 }
