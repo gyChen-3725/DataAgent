@@ -1,6 +1,7 @@
 # DataAgent 部署配置与网站嵌入指南
 
-给"把 DataAgent 接进个人网站"这个场景用：先说明它对外长什么样，再给出三种接法的取舍和具体配置。
+给“把 DataAgent 接进个人网站”这个场景用：当前采用同一公网 IP 的路径分流，个人网站位于 `/`，
+DataAgent 位于 `/dataagent/`，不要求额外域名。
 发布流程见运维仓 `ops/docs/deployment.md`，本文只讲应用侧的配置与集成。
 
 ---
@@ -62,30 +63,33 @@ sudo journalctl -u dataagent -n 30 --no-pager
 1. **地址一律写 `127.0.0.1`，不要写 `localhost`**。宿主机同时有 IPv4/IPv6 时，`localhost` 可能先解析到 `::1`，而容器只发布了 IPv4 回环，结果连接被拒。
 2. **密码只在首次初始化数据卷时生效**。事后改 `.env` 不会改数据库里的账号密码，应用侧改了反而连不上。
 
-## 4. 三种接入方式
+## 4. 接入方式
 
 | 方式 | 做法 | 适合 | 代价 |
 | --- | --- | --- | --- |
-| **A. 子域名 + iframe**（推荐起步） | `dataagent.example.com`，网站里放一个 `<iframe>` | 想保留完整 UI，最快看到效果 | 高度要处理；登录态独立 |
-| **B. 子域名直接跳转** | 首页放一张卡片，点击新标签打开 | 演示、作品集入口 | 不是"嵌"进页面 |
+| **A. 同源路径直接跳转（当前方案）** | 项目卡片跳到 `/dataagent/` | 作品集入口，简单稳定 | 离开个人网站页面 |
+| **B. 同源路径 + iframe** | 网站内嵌 `/dataagent/` | 希望保留完整 UI | 高度需要处理 |
 | **C. 只调 API 自绘 UI** | 自己写前端，调 `/auth/login` 与 `/agent/stream` | 想和网站视觉完全统一 | 要自己实现流式渲染，工作量最大 |
 
-**不推荐路径前缀**（`example.com/dataagent/`）。前端里 `BACKEND_URL = window.location.origin`，所有请求都是 `/api/...` 这样的根路径，挂在子路径下会全部 404；要支持得改前端 + 加 `server.servlet.context-path`，收益不高。
+前端共享脚本会根据当前页面位置自动推导应用前缀：开发环境直连 `http://localhost:8889/`
+时前缀为空；生产环境访问 `/dataagent/login.html` 时前缀为 `/dataagent`。nginx 再把前缀剥离后
+转发给 Spring Boot，因此不需要设置 `server.servlet.context-path`。
 
-## 5. 方式 A：iframe 嵌入
+## 5. 可选：iframe 嵌入
 
 ### 5.1 为什么能直接嵌
 
 - 没有 Spring Security，也就没有默认的 `X-Frame-Options: DENY`；
-- 登录态是 token（`localStorage` + `satoken` 头），**不依赖第三方 Cookie**，所以不存在跨站 Cookie 被拦的问题；
-- iframe 里的页面和接口同源，SSE、静态资源、登录跳转都在 iframe 内部自洽。
+- 登录态是 token（`localStorage` + `satoken` 头），**不依赖 Cookie**；
+- iframe、个人网站与接口同源，SSE、静态资源、登录跳转都在同一 IP 下。
 
 ### 5.2 nginx 侧
 
-子域名单独一个 server 块，和现有站点配置一致（`ops/apps/dataagent/nginx-site.conf`），把 `server_name _;` 换成 `dataagent.example.com;`，再加证书即可。如果希望**只允许自己的网站嵌入**，显式声明来源：
+运维仓的 `ops/apps/dataagent/nginx-site.conf` 已同时处理 `/`、`/dataagent/` 和
+`/dataagent/charts/`。如果以后希望禁止其他网站套壳，可在 DataAgent location 中显式声明：
 
 ```nginx
-add_header Content-Security-Policy "frame-ancestors 'self' https://example.com";
+add_header Content-Security-Policy "frame-ancestors 'self'";
 ```
 
 不写也能用，但写上是明确的白名单，避免被别的站套壳。
@@ -94,7 +98,7 @@ add_header Content-Security-Policy "frame-ancestors 'self' https://example.com";
 
 ```html
 <iframe
-  src="https://dataagent.example.com/"
+  src="/dataagent/"
   title="DataAgent"
   style="width:100%;height:760px;border:0;border-radius:12px"
   loading="lazy"
@@ -108,7 +112,7 @@ add_header Content-Security-Policy "frame-ancestors 'self' https://example.com";
 ### 5.4 高度与登录态的两个现实问题
 
 - **高度**：应用是全屏聊天布局，靠 iframe 自动撑高需要内部页面主动 `postMessage` 上报高度。当前前端没有这段逻辑，先用固定高度（720～800px）最省事；确实要自适应，属于一次前端小改动。
-- **登录态**：iframe 是独立 origin，用户第一次要在 iframe 里登录一次。想要"网站已登录 → 直接进 DataAgent"需要父页面把 token 传进去，跨域下只能靠 `postMessage`（不能直接写 iframe 的 `localStorage`）。当前应用未实现接收逻辑，属于二次开发；简单做法是接受独立登录。
+- **登录态**：当前个人网站没有账号系统，DataAgent 仍需单独登录。以后即使两者同源，要实现统一登录也应增加服务端授权流程，不要让父页面直接读写 token。
 
 ## 6. 方式 C：只调 API
 
@@ -152,30 +156,26 @@ Accept: text/event-stream
 
 ### 6.3 CORS 现状
 
-应用**没有开启 CORS**。如果从 `example.com` 的页面直接 `fetch('https://dataagent.example.com/...')`，浏览器会拦截。
+应用**没有开启 CORS**。当前方案是同源路径，不需要 CORS；个人网站自绘前端可以请求
+`/dataagent/auth/login` 与 `/dataagent/agent/stream`，由 nginx 转发。
 
-两条路：
-
-1. 在个人网站的 nginx 上把 `/dataagent-api/` 反代到 `http://127.0.0.1:8889/`，让请求变成同源（注意 SSE 同样要 `proxy_buffering off`、`proxy_read_timeout 86400s`）；
-2. 在应用侧加 CORS 配置（一次代码改动，允许指定来源）。
-
-方式 A（iframe）不受这个限制，因为页面本身就来自 DataAgent 的源。
+如果将来改成不同域名，才需要在应用侧增加指定来源的 CORS，或继续通过同源反代调用。
 
 ## 7. 图表图片：一个必须处理的坑
 
 `mcp-echarts` 生成的图片地址写死为 `http://localhost:19000/data-agent-charts/xxx.png`。这个 URL 是给浏览器用的，直接暴露到公网就会指向访问者自己的电脑，图片必然裂开。
 
-现有方案是在 nginx 的 `location /` 里把它改写成同域路径：
+现有方案是在 nginx 的 `location ^~ /dataagent/` 里把它改写成同域路径：
 
 ```nginx
-sub_filter 'http://localhost:19000' '$scheme://$host/charts';
+sub_filter 'http://localhost:19000' '$scheme://$host/dataagent/charts';
 sub_filter_types text/event-stream text/html application/json text/plain;
 sub_filter_once off;
 ```
 
 因此：
 
-- 走 iframe / 子域名访问时，图片会变成 `https://dataagent.example.com/charts/...`，由同一个 server 的 `location /charts/` 反代到 MinIO，正常工作；
+- 通过 `/dataagent/` 访问时，图片会变成 `http://<IP>/dataagent/charts/...`，由同一个 server 的图表 location 反代到 MinIO；
 - 如果改成直连 19000 端口，需要同时改 compose 里的 `MINIO_ENDPOINT`，还要处理容器回环问题，不推荐；
 - 自定义前端接入 API 时，图片 URL 仍然是 `localhost:19000`，需要在自己的反代里做同样的替换。
 
@@ -192,11 +192,11 @@ sub_filter_once off;
 ## 9. 对外之前的检查清单
 
 - [ ] 改掉 `admin/123456`，删除 `mgr_test`、`*_sales`、`*_analyst` 等示例账号
-- [ ] 配好 HTTPS（`certbot --nginx`），HTTP 跳转 HTTPS
-- [ ] 安全组只放 80/443，确认 `ss -lptn` 里 8889/3306/6379/5433/19000 都是 `127.0.0.1`
+- [ ] 没有域名时使用公网 IP + HTTP；取得域名后再配置 HTTPS
+- [ ] 当前安全组只放 22/80；以后启用 HTTPS 再放 443。确认 8889/3306/6379/5433/19000 都只监听 `127.0.0.1`
 - [ ] `/etc/dataagent/application.yml` 权限 `640 root:dataagent`，`infra/.env` 权限 `600`
 - [ ] 数据库加 `mysqldump` 定时备份并异地保存
-- [ ] 确认 `sub_filter` 生效：问一个会出图的问题，`F12` 里图片地址是 `/charts/...`
+- [ ] 确认 `sub_filter` 生效：问一个会出图的问题，`F12` 里图片地址是 `/dataagent/charts/...`
 - [ ] 确认日志轮转（`journalctl --vacuum-time=14d` 或 `logrotate`）
 
 ## 10. 与发布流程的关系
@@ -208,6 +208,9 @@ sub_filter_once off;
   → 服务器：cd ~/ops && git pull && bash apps/dataagent/deploy.sh
   → 构建、备份、重启、健康检查，失败自动回滚
 ```
+
+首次把入口从根路径切换到 `/dataagent/` 时，必须先发布包含路径前缀兼容逻辑的新 JAR，再部署
+PersonalWeb，最后安装并 reload ops 仓的统一 nginx 配置。日常发版不需要重复调整 nginx。
 
 配置类改动（`/etc/dataagent/application.yml`、`infra/.env`、nginx）不走这条流水线，各自按
 `systemctl restart dataagent` / `docker compose up -d` / `nginx -t && systemctl reload nginx` 生效。

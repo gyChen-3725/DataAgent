@@ -4,7 +4,7 @@
 
 > 发布脚本、systemd 单元、nginx 站点配置和 CI/CD 流水线不在本仓库，统一放在独立运维仓 `ops` 的 `apps/dataagent/` 下；正式发布执行 `bash ~/ops/apps/dataagent/deploy.sh`。本文只覆盖应用自身的构建、配置与启动。
 >
-> 要把 DataAgent 接进个人网站（子域名、iframe 嵌入、直接调 API 三种方式），见 [embedding.md](embedding.md)。
+> 当前通过同一公网 IP 的 `/dataagent/` 接入个人网站，不要求额外域名；见 [embedding.md](embedding.md)。
 
 ## 1. 安装 Docker Engine、Compose 和 Java 21
 
@@ -146,7 +146,7 @@ MySQL 命令输入 `.env` 中的 `MYSQL_PASSWORD`，执行 `SHOW TABLES;` 确认
 ssh -N -L 8889:127.0.0.1:8889 -L 19000:127.0.0.1:19000 -L 19001:127.0.0.1:19001 ubuntu@192.0.2.10
 ```
 
-浏览器打开 `http://localhost:8889/`；MinIO 控制台是 `http://localhost:19001/`。图表返回的图片 URL 使用 `localhost:19000`，因此也要转发 `19000`。这个流程适合首次验收；正式对外访问时还需单独设计域名、HTTPS 和图片访问地址。
+浏览器打开 `http://localhost:8889/`；MinIO 控制台是 `http://localhost:19001/`。图表返回的图片 URL 使用 `localhost:19000`，因此也要转发 `19000`。这个流程适合首次验收；正式对外访问由 ops 仓的 nginx 配置提供 `http://<服务器IP>/dataagent/`，并把图表地址改写到 `/dataagent/charts/`。
 
 ## 7. 分别升级和重启
 

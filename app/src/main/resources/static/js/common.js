@@ -18,7 +18,12 @@
     const TOKEN_KEY = 'da-token';
     const USER_KEY = 'da-user';
     const THEME_KEY = 'da-theme';
-    const BACKEND_URL = window.location.origin;
+    // 同时支持根路径直连（开发环境）和 /dataagent/ 子路径反代（生产环境）。
+    // 所有 HTML 页面都位于同一目录，因此取当前 pathname 的目录即可得到应用前缀。
+    const pagePath = window.location.pathname;
+    const lastSlash = pagePath.lastIndexOf('/');
+    const APP_BASE = lastSlash > 0 ? pagePath.slice(0, lastSlash) : '';
+    const BACKEND_URL = window.location.origin + APP_BASE;
 
     // ==================== token 管理 ====================
     function getToken() {
@@ -591,7 +596,7 @@
         getTheme, applyTheme, toggleTheme, showToast,
         renderHeader, bindHeaderEvents, escapeHtml,
         // 常量
-        BACKEND_URL
+        APP_BASE, BACKEND_URL
     };
 
     // 启动时立即应用主题，避免白屏闪烁
