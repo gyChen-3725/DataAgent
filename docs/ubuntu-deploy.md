@@ -2,6 +2,8 @@
 
 以下以 Ubuntu 24.04 为例：Docker Compose 管理 MySQL、Redis、pgvector、MinIO 和图表服务；Java 21 JAR 由 systemd 单独运行。两部分分别启动、查看日志和升级。首次验收通过 SSH 端口转发访问；模型 API 需要服务器能够访问。
 
+> 发布脚本、systemd 单元、nginx 站点配置和 CI/CD 流水线不在本仓库，统一放在独立运维仓 `ops` 的 `apps/dataagent/` 下；正式发布执行 `bash ~/ops/apps/dataagent/deploy.sh`。本文只覆盖应用自身的构建、配置与启动。
+
 ## 1. 安装 Docker Engine、Compose 和 Java 21
 
 已有 Docker Engine 和 `docker compose` 插件时，可跳过 Docker 安装。新服务器按 [Docker 官方 Ubuntu 安装说明](https://docs.docker.com/engine/install/ubuntu/)执行：
@@ -40,7 +42,7 @@ Set-Location E:\Projects\IDEAProjects\DataAgent
 mvn -pl app -am -DskipTests clean package
 
 Set-Location E:\Projects\IDEAProjects
-tar -czf DataAgent-deploy.tar.gz --exclude=DataAgent/infra/.env DataAgent/infra DataAgent/skills DataAgent/deploy/ubuntu/dataagent.service DataAgent/app/src/main/resources/application-example.yml
+tar -czf DataAgent-deploy.tar.gz --exclude=DataAgent/infra/.env DataAgent/infra DataAgent/skills DataAgent/app/src/main/resources/application-example.yml
 scp .\DataAgent-deploy.tar.gz .\DataAgent\app\target\DataAgent-1.0.1.jar ubuntu@192.0.2.10:/tmp/
 ```
 
@@ -111,7 +113,7 @@ sudo nano /etc/dataagent/application.yml
 安装项目附带的 systemd 单元，并启动 Java：
 
 ```bash
-sudo install -m 0644 /opt/dataagent/deploy/ubuntu/dataagent.service /etc/systemd/system/dataagent.service
+sudo install -m 0644 ~/ops/apps/dataagent/dataagent.service /etc/systemd/system/dataagent.service
 sudo systemctl daemon-reload
 sudo systemctl enable --now dataagent
 sudo systemctl status dataagent --no-pager
