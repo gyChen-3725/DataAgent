@@ -597,11 +597,8 @@ createApp({
             } catch (e) {
                 return;
             }
-            // 历史里这轮（进行中的流）的半条助手占位整条去掉，换成接流的实时消息
-            const lastMsg = messages.value[messages.value.length - 1];
-            if (lastMsg && lastMsg.role === 'assistant') {
-                messages.value.pop();
-            }
+            if (cid !== conversationId.value || liveStreams.has(cid)) return;
+            // 当前 AgentScope 轮次只在结束时写入历史；保留前一轮已完成的助手消息。
             const aiMsg = newAssistantMsg();
             autoScroll.value = true;
             openStream(cid, aiMsg, recoveryBody(cid, 1));
@@ -825,24 +822,30 @@ createApp({
                     });
                 }
 
-                // 该会话有进行中的流（切走再切回来）：最后一轮就是这条流，历史里它那半条
-                // 助手占位（可能已写了一半时间线）整条去掉，换成实时消息，避免出现两个回复
+                // AgentScope 只在本轮结束时写入历史。当前流仍在生成时，历史最后一条
+                // 助手消息属于上一轮；把当前用户问题和实时回复接在它后面。
                 const live = liveStreams.get(convId);
-                if (live) {
-                    const lastMsg = loaded[loaded.length - 1];
-                    if (lastMsg && lastMsg.role === 'assistant') {
-                        loaded.pop();
+                if (live && live.aiMsg.loading) {
+                    if (live.question) {
+                        loaded.push({
+                            id: 'live_u_' + live.aiMsg.id,
+                            role: 'user',
+                            content: live.question,
+                            timestamp: live.aiMsg.timestamp
+                        });
                     }
                     loaded.push(live.aiMsg);
                     sending.value = true;
                 } else {
                     sending.value = false;
-                    // 本地没有流（新开页面/别的窗口发起的）：探测服务端是否有进行中的流，有则接回
-                    tryResumeOnLoad(convId);
                 }
 
                 messages.value = loaded;
                 switchToConversation(convId);
+                if (!live) {
+                    // 新开页面/别的窗口发起的流：在历史渲染后再探测和接回。
+                    tryResumeOnLoad(convId);
+                }
             } catch (e) {
                 console.error('[chat] 加载会话失败', e);
             }

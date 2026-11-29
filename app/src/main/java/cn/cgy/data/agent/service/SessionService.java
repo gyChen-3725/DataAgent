@@ -142,36 +142,7 @@ public class SessionService {
                         .map(ChatStreamEvent::content)
                         .filter(java.util.Objects::nonNull)
                         .collect(Collectors.joining());
-                List<Map<String, Object>> timeline = new ArrayList<>();
-                for (ChatStreamEvent event : events) {
-                    if ("Text".equals(event.type()) || "Thinking".equals(event.type())) {
-                        timeline.add(Map.of("type", "Text".equals(event.type()) ? "text" : "thinking",
-                                "content", event.content() == null ? "" : event.content()));
-                    } else if ("ToolStart".equals(event.type())) {
-                        if ("TodoWrite".equalsIgnoreCase(event.toolName())) {
-                            List<Map<String, Object>> items = parseTodoItems(event.arguments());
-                            if (!items.isEmpty()) timeline.add(Map.of("type", "todo", "items", items));
-                            continue;
-                        }
-                        Map<String, Object> tool = new LinkedHashMap<>();
-                        tool.put("type", "tool");
-                        tool.put("toolName", event.toolName());
-                        tool.put("toolCallId", event.toolCallId());
-                        tool.put("arguments", event.arguments());
-                        tool.put("status", "pending");
-                        timeline.add(tool);
-                    } else if ("ToolEnd".equals(event.type())) {
-                        for (int i = timeline.size() - 1; i >= 0; i--) {
-                            Map<String, Object> item = timeline.get(i);
-                            if ("tool".equals(item.get("type"))
-                                    && java.util.Objects.equals(event.toolCallId(), item.get("toolCallId"))) {
-                                item.put("status", "completed");
-                                item.put("result", event.result());
-                                break;
-                            }
-                        }
-                    }
-                }
+                List<Map<String, Object>> timeline = buildAgentScopeTimeline(events);
                 return new SessionMessageVO(sessionId, conv.getQuestion(), answer,
                         objectMapper.writeValueAsString(timeline), conv.getCreatedAt(), attachments);
             } catch (Exception e) {
@@ -184,6 +155,51 @@ public class SessionService {
         String timeline = buildTimeline(originalMessages);
         return new SessionMessageVO(sessionId, conv.getQuestion(), answer, timeline,
                 conv.getCreatedAt(), attachments);
+    }
+
+    /** Rebuild the same grouped cards that the live browser stream displays. */
+    static List<Map<String, Object>> buildAgentScopeTimeline(List<ChatStreamEvent> events) {
+        List<Map<String, Object>> timeline = new ArrayList<>();
+        for (ChatStreamEvent event : events) {
+            if ("Text".equals(event.type()) || "Thinking".equals(event.type())) {
+                String content = event.content();
+                if (content == null || content.isEmpty()) continue;
+                String type = "Text".equals(event.type()) ? "text" : "thinking";
+                Map<String, Object> last = timeline.isEmpty() ? null : timeline.get(timeline.size() - 1);
+                if (last != null && type.equals(last.get("type"))) {
+                    last.put("content", last.get("content") + content);
+                } else {
+                    Map<String, Object> text = new LinkedHashMap<>();
+                    text.put("type", type);
+                    text.put("content", content);
+                    timeline.add(text);
+                }
+            } else if ("ToolStart".equals(event.type())) {
+                if ("TodoWrite".equalsIgnoreCase(event.toolName())) {
+                    List<Map<String, Object>> items = parseTodoItems(event.arguments());
+                    if (!items.isEmpty()) timeline.add(Map.of("type", "todo", "items", items));
+                    continue;
+                }
+                Map<String, Object> tool = new LinkedHashMap<>();
+                tool.put("type", "tool");
+                tool.put("toolName", event.toolName());
+                tool.put("toolCallId", event.toolCallId());
+                tool.put("arguments", event.arguments());
+                tool.put("status", "pending");
+                timeline.add(tool);
+            } else if ("ToolEnd".equals(event.type())) {
+                for (int i = timeline.size() - 1; i >= 0; i--) {
+                    Map<String, Object> item = timeline.get(i);
+                    if ("tool".equals(item.get("type"))
+                            && java.util.Objects.equals(event.toolCallId(), item.get("toolCallId"))) {
+                        item.put("status", "completed");
+                        item.put("result", event.result());
+                        break;
+                    }
+                }
+            }
+        }
+        return timeline;
     }
 
     private String loadAgentScopeTimeline(String conversationId, String sessionId) {
@@ -325,7 +341,7 @@ public class SessionService {
      * 参数格式：{"todos": [{"content": "...", "status": "pending", "activeForm": "..."}]}
      */
     @SuppressWarnings("unchecked")
-    private List<Map<String, Object>> parseTodoItems(String arguments) {
+    private static List<Map<String, Object>> parseTodoItems(String arguments) {
         try {
             Map<String, Object> args = objectMapper.readValue(arguments, Map.class);
             List<Map<String, Object>> todos = (List<Map<String, Object>>) args.get("todos");
