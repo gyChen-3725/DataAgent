@@ -3,6 +3,8 @@
 以下以 Ubuntu 24.04 为例：Docker Compose 管理 MySQL、Redis、pgvector、MinIO 和图表服务；Java 21 JAR 由 systemd 单独运行。两部分分别启动、查看日志和升级。首次验收通过 SSH 端口转发访问；模型 API 需要服务器能够访问。
 
 > 发布脚本、systemd 单元、nginx 站点配置和 CI/CD 流水线不在本仓库，统一放在独立运维仓 `ops` 的 `apps/dataagent/` 下；正式发布执行 `bash ~/ops/apps/dataagent/deploy.sh`。本文只覆盖应用自身的构建、配置与启动。
+>
+> 要把 DataAgent 接进个人网站（子域名、iframe 嵌入、直接调 API 三种方式），见 [embedding.md](embedding.md)。
 
 ## 1. 安装 Docker Engine、Compose 和 Java 21
 
