@@ -108,7 +108,7 @@ public final class LookupGlossaryTool {
         private String formatMiss(String query) {
             if (allTerms.isEmpty()) {
                 return "未找到术语「" + query + "」的标准口径。当前 glossary 为空——"
-                        + "可能是 schema 字典未正确加载，请检查 data_agent.yml 的 glossary section。";
+                        + "可能是 schema 字典未正确加载，请检查 data-agent.schema.file 指向的 glossary section。";
             }
             StringBuilder sb = new StringBuilder();
             sb.append("未找到术语「").append(query).append("」的标准口径。\n\n");
@@ -141,7 +141,7 @@ public final class LookupGlossaryTool {
          * 构建 ToolCallback，把术语列表拼进 description。
          */
         public ToolCallback build() {
-            Assert.notEmpty(this.terms, "glossary 术语列表不能为空——请检查 data_agent.yml 的 glossary section");
+            Assert.notEmpty(this.terms, "glossary 术语列表不能为空——请检查 data-agent.schema.file 指向的 glossary section");
 
             String termsBlock = formatTermsList(this.terms);
             return FunctionToolCallback.builder("lookupGlossary", new GlossaryFunction(this.terms))

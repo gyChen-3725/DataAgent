@@ -10,6 +10,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 import jakarta.annotation.PostConstruct;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.stereotype.Service;
 
@@ -27,16 +28,17 @@ import java.util.Map;
 public class SchemaCatalogService {
 
     /**
-     * schema 字典在 classpath 下的路径。
+     * schema 字典在 classpath 下的路径。切换业务库时只改配置，不改代码。
      */
-    private static final String SCHEMA_YAML = "schema/data_agent.yml";
+    @Value("${data-agent.schema.file:schema/data_agent-olist.yml}")
+    private String schemaFile;
 
     private volatile Root catalog;
 
     @PostConstruct
     public void load() {
         long t0 = System.currentTimeMillis();
-        try (InputStream in = new ClassPathResource(SCHEMA_YAML).getInputStream()) {
+        try (InputStream in = new ClassPathResource(schemaFile).getInputStream()) {
             ObjectMapper mapper = new ObjectMapper(new YAMLFactory());
             catalog = mapper.readValue(in, Root.class);
             log.info("[DataAgent] schema 字典加载完成：{} 表 + {} 视图 + {} 术语，耗时 {}ms",
@@ -45,7 +47,7 @@ public class SchemaCatalogService {
         } catch (Exception e) {
             catalog = new Root(Map.of(), Map.of(), List.of());
             throw new IllegalStateException(
-                    "加载 schema/glossary 字典失败：" + SCHEMA_YAML + "，data 工具将无法工作", e);
+                    "加载 schema/glossary 字典失败：" + schemaFile + "，data 工具将无法工作", e);
         }
     }
 

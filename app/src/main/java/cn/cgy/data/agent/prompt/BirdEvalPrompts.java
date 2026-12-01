@@ -68,13 +68,15 @@ public final class BirdEvalPrompts {
                against the un-joined filtered count of the subject table; a big drop means
                entities are being lost and the join may need to be a LEFT JOIN.
             4. Final-check with `verifySql(sql, requestedColumns)`. The tool executes the SQL as
-               written and returns the full result plus diagnostics; it never rewrites SQL or
-               injects LIMIT/filters. If `passed=false`, apply each `errors[].fix` and re-verify.
+               written and returns the total row count, up to 100 preview rows, and diagnostics;
+               it never rewrites SQL or injects LIMIT/filters. If `passed=false`, apply each
+               `errors[].fix` and re-verify.
                If the result still looks wrong, revise against the question, evidence, and probed
                values.
             
-            Return exactly the SQL that passed the last final-mode `verifySql` call. No markdown,
-            no alternatives.
+            Return exactly the SQL that passed the last final-mode `verifySql` call as plain text.
+            The final answer is not JSON. Do not include markdown, reasoning, commentary, or
+            alternatives. `requestedColumns` is only an argument to `verifySql`.
             """;
 
     /**

@@ -1,5 +1,7 @@
 # 在 Windows 本机用 Docker Compose 启动 DataAgent 的依赖
 
+> 本地日常开发推荐用 `scripts/dev/up.ps1` + `infra/compose.dev.yaml`：它复用本机已有的 MySQL、MinIO、pgvector、node 镜像，不构建 MinIO 源码，也不额外拉 `node:22`。本文的完整 Compose 更接近首次全量构建/部署形态。日常开发的详细说明见 [local-dev.md](local-dev.md)。
+
 本方案让 **后端仍在 Windows/IDE 中运行**，Compose 负责启动 MySQL、Redis、PostgreSQL + pgvector、MinIO 和 mcp-echarts。模型 API（DeepSeek、DashScope）与可选的 Tavily 仍是外部服务。
 
 ## 1. 看懂这份 Compose 文件

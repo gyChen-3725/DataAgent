@@ -71,8 +71,10 @@ data-agent:
   bird-eval:
     max-rounds: 50
     temperature: 0.0
+    question-timeout-seconds: 420
   schema:
-    provider: mschema        # mschema（默认，实时数据库自省）| yml（静态 YAML 字典）
+    provider: yml            # mschema（实时数据库自省）| yml（静态 YAML 字典）
+    file: schema/data_agent-olist.yml   # 主场景：Olist
     mschema:
       # 排除的表（逗号分隔，支持 * 通配符，如 data_agent_*）
       exclude-tables: data_agent_*
@@ -89,7 +91,7 @@ data-agent:
     enabled: true          # 数据权限开关：false=所有用户可查所有数据；true=按角色 dataScope 过滤
   sensitive-filter:
     enabled: true          # 敏感字段脱敏开关：false=原样返回；true=命中的列值替换为 ********
-    mask-fields: sys_user.password,user_profile.id_card,user_profile.home_address
+    mask-fields: sys_user.password,user_profile.id_card,user_profile.home_address,olist_customers.customer_unique_id,olist_customers.customer_zip_code_prefix,olist_order_reviews.review_comment_title,olist_order_reviews.review_comment_message
   chart:
     mcp-url: http://localhost:3033/mcp
 
@@ -127,6 +129,13 @@ tavily:
   mcp-url: https://mcp.tavily.com/mcp/
 
 logging:
+  file:
+    name: ${DATA_AGENT_LOG_FILE:logs/dataagent.log}
+  logback:
+    rollingpolicy:
+      max-file-size: 20MB
+      max-history: 14
+      total-size-cap: 1GB
   level:
     cn.cgy.data.agent: INFO
     io.agentscope: INFO

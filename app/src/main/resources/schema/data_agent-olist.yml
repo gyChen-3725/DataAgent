@@ -1,0 +1,453 @@
+# data-agent 的 Olist schema + glossary 字典
+#
+# 这是 agent 探查表结构和业务术语的唯一权威来源（provider=yml 时生效）。
+# 数据：Kaggle Brazilian E-Commerce Public Dataset by Olist，2016-09 ~ 2018-10。
+#
+# 重要约定：
+# - 业务表统一 olist_ 前缀，物理上在 data_agent 库，与 sys_* 权限表同库。
+# - dept_id / user_id 是数据权限列，由 DataScopeRewriter 自动注入；
+#   dept_id 是巴西大区（401~405），user_id 是原销售账号（20~23）。
+#   LLM 不要手写这两个列做过滤，也不要主动展示给业务用户。
+# - 金额类指标只用 olist_order_items 的 price + freight_value；
+#   olist_order_payments 是一单多行，直接 JOIN 会放大，必须先按订单聚合。
+# - customer_id 是订单级，customer_unique_id 才是自然人；复购/留存必须用后者。
+# - order_delivered_customer_date 有 2965 个空值，延迟率分母只能取已妥投订单。
+# - olist_geolocation 有 100 万行、一个 zip 最多 1146 行；分析请用去重视图
+#   olist_geolocation_zip，不要直接 JOIN 明细表。
+
+tables:
+
+  # ────────────── 客户与订单 ──────────────
+
+  olist_customers:
+    description: 客户（订单级）。customer_id 每单一个，customer_unique_id 才是同一个人；复购/留存必须按 unique_id 去重
+    columns:
+      customer_id:              {type: varchar(32), comment: 订单级客户ID（每单一个，不能用来算复购）, key: PRI, nullable: false}
+      customer_unique_id:       {type: varchar(32), comment: 自然人唯一ID（复购/留存/LTV 用这一列）, nullable: false}
+      customer_zip_code_prefix: {type: char(5),    comment: 邮编前缀（5 位）, nullable: false}
+      customer_city:            {type: varchar(64), comment: 客户城市, nullable: false}
+      customer_state:           {type: char(2),    comment: 客户州缩写（27 个：26 州 + DF）, nullable: false}
+      dept_id:                  {type: bigint,     comment: 数据权限：客户所在大区（系统注入，不要手写）, nullable: false}
+      user_id:                  {type: bigint,     comment: 数据权限：业绩归属销售（系统注入，不要手写）, nullable: false}
+
+  olist_orders:
+    description: 订单主表（一单一行）。5 个时间戳里 3 个可空；分析 GMV/订单数时通常排除 canceled 和 unavailable
+    columns:
+      order_id:                       {type: varchar(32), comment: 订单ID, key: PRI, nullable: false}
+      customer_id:                    {type: varchar(32), comment: 订单级客户ID（关联 olist_customers.customer_id）, nullable: false}
+      order_status:                   {type: varchar(16), comment: 状态：delivered/shipped/canceled/unavailable/invoiced/processing/created/approved, nullable: false}
+      order_purchase_timestamp:       {type: datetime,    comment: 下单时间（时间序列分析的主时间列）, nullable: false}
+      order_approved_at:              {type: datetime,    comment: 支付审批时间（160 个空值）}
+      order_delivered_carrier_date:   {type: datetime,    comment: 交给承运商时间（1783 个空值）}
+      order_delivered_customer_date:  {type: datetime,    comment: 客户签收时间（2965 个空值；未妥投为 NULL，算延迟率时必须排除）}
+      order_estimated_delivery_date:  {type: datetime,    comment: 承诺送达时间, nullable: false}
+      dept_id:                        {type: bigint,      comment: 数据权限：客户所在大区（系统注入，不要手写）, nullable: false}
+      user_id:                        {type: bigint,      comment: 数据权限：业绩归属销售（系统注入，不要手写）, nullable: false}
+    foreignKeys:
+      - {column: customer_id, refTable: olist_customers, refColumn: customer_id}
+
+  olist_order_items:
+    description: 订单商品明细（一单多行，订单项粒度）。金额类指标的唯一正确来源：price 是商品金额，freight_value 是运费
+    columns:
+      order_id:            {type: varchar(32),  comment: 订单ID（关联 olist_orders.order_id）, nullable: false}
+      order_item_id:       {type: int,          comment: 订单内商品序号（从 1 开始）, key: PRI, nullable: false}
+      product_id:          {type: varchar(32),  comment: 商品ID（关联 olist_products.product_id）, nullable: false}
+      seller_id:           {type: varchar(32),  comment: 卖家ID（关联 olist_sellers.seller_id）, nullable: false}
+      shipping_limit_date: {type: datetime,     comment: 卖家发货截止时间, nullable: false}
+      price:               {type: "decimal(10,2)", comment: 商品金额（不含运费）, nullable: false}
+      freight_value:       {type: "decimal(10,2)", comment: 运费, nullable: false}
+      dept_id:             {type: bigint,       comment: 数据权限：继承订单所属大区（系统注入，不要手写）, nullable: false}
+      user_id:             {type: bigint,       comment: 数据权限：继承订单归属销售（系统注入，不要手写）, nullable: false}
+    foreignKeys:
+      - {column: order_id, refTable: olist_orders, refColumn: order_id}
+      - {column: product_id, refTable: olist_products, refColumn: product_id}
+      - {column: seller_id, refTable: olist_sellers, refColumn: seller_id}
+
+  olist_order_payments:
+    description: 支付记录（一单可多行：分期/券）。按订单汇总金额前必须先 GROUP BY order_id，否则与订单项 JOIN 会成倍放大
+    columns:
+      order_id:             {type: varchar(32),  comment: 订单ID（关联 olist_orders.order_id）, nullable: false}
+      payment_sequential:   {type: int,          comment: 支付序号（一单多行）, key: PRI, nullable: false}
+      payment_type:         {type: varchar(20),  comment: 支付方式：credit_card/boleto/voucher/debit_card/not_defined, nullable: false}
+      payment_installments: {type: int,          comment: 分期数（1~24）, nullable: false}
+      payment_value:        {type: "decimal(10,2)", comment: 本笔支付金额, nullable: false}
+      dept_id:              {type: bigint,       comment: 数据权限：继承订单所属大区（系统注入，不要手写）, nullable: false}
+      user_id:              {type: bigint,       comment: 数据权限：继承订单归属销售（系统注入，不要手写）, nullable: false}
+    foreignKeys:
+      - {column: order_id, refTable: olist_orders, refColumn: order_id}
+
+  olist_order_reviews:
+    description: 订单评价（review_id 有 814 条重复，不能当主键）。一个订单可能多条评价，按订单取最新一条；评论正文默认脱敏
+    columns:
+      id:                       {type: bigint,       comment: 自增主键, key: PRI, nullable: false}
+      review_id:                {type: varchar(64),  comment: 评价ID（有重复，不能当主键）, nullable: false}
+      order_id:                 {type: varchar(32),  comment: 订单ID（关联 olist_orders.order_id）, nullable: false}
+      review_score:             {type: tinyint,      comment: 评分 1~5（1~2 视为差评）, nullable: false}
+      review_comment_title:     {type: varchar(255), comment: 评价标题（可空；默认脱敏列）}
+      review_comment_message:   {type: text,         comment: 评价正文（可空；默认脱敏列）}
+      review_creation_date:     {type: datetime,     comment: 评价创建时间, nullable: false}
+      review_answer_timestamp:  {type: datetime,     comment: 评价回复时间, nullable: false}
+      dept_id:                  {type: bigint,       comment: 数据权限：继承订单所属大区（系统注入，不要手写）, nullable: false}
+      user_id:                  {type: bigint,       comment: 数据权限：继承订单归属销售（系统注入，不要手写）, nullable: false}
+    foreignKeys:
+      - {column: order_id, refTable: olist_orders, refColumn: order_id}
+
+  # ────────────── 商品与卖家 ──────────────
+
+  olist_sellers:
+    description: 卖家主数据（公共维度，不做行级权限）。可用于卖家分层、发货时效、差评归因
+    columns:
+      seller_id:              {type: varchar(32), comment: 卖家ID, key: PRI, nullable: false}
+      seller_zip_code_prefix: {type: char(5),     comment: 邮编前缀, nullable: false}
+      seller_city:            {type: varchar(64), comment: 卖家城市, nullable: false}
+      seller_state:           {type: char(2),     comment: 卖家州缩写, nullable: false}
+      dept_id:                {type: bigint,      comment: 卖家所在大区（仅分析用，不做行级权限）, nullable: false}
+
+  olist_products:
+    description: 商品主数据。610 个商品无品类；品类名是葡萄牙语，需关联 olist_category_translation 翻译
+    columns:
+      product_id:                 {type: varchar(32), comment: 商品ID, key: PRI, nullable: false}
+      product_category_name:      {type: varchar(64), comment: 品类（葡萄牙语；610 个空值）}
+      product_name_length:        {type: int,         comment: 商品名长度（原始 CSV 字段名为 product_name_lenght）}
+      product_description_length: {type: int,         comment: 描述长度（原始 CSV 字段名为 product_description_lenght）}
+      product_photos_qty:         {type: int,         comment: 图片数量}
+      product_weight_g:           {type: int,         comment: 重量（克）}
+      product_length_cm:          {type: int,         comment: 长度（厘米）}
+      product_height_cm:          {type: int,         comment: 高度（厘米）}
+      product_width_cm:           {type: int,         comment: 宽度（厘米）}
+
+  olist_category_translation:
+    description: 品类葡英翻译（71 条，覆盖不了全部品类；少数品类翻不到时保留葡语原名）
+    columns:
+      product_category_name:         {type: varchar(64), comment: 品类（葡萄牙语）, key: PRI, nullable: false}
+      product_category_name_english: {type: varchar(64), comment: 品类英文名, nullable: false}
+
+  # ────────────── 地理与大区 ──────────────
+
+  olist_geolocation:
+    description: 邮编地理明细（原始 100 万行，一个 zip 最多 1146 行）。不要直接 JOIN 客户/卖家，会放大行数；分析用 olist_geolocation_zip 视图
+    columns:
+      id:                          {type: bigint,       comment: 自增主键, key: PRI, nullable: false}
+      geolocation_zip_code_prefix: {type: char(5),     comment: 邮编前缀, nullable: false}
+      geolocation_lat:             {type: "decimal(10,6)", comment: 纬度, nullable: false}
+      geolocation_lng:             {type: "decimal(10,6)", comment: 经度, nullable: false}
+      geolocation_city:            {type: varchar(64),  comment: 城市（拼写不完全统一）, nullable: false}
+      geolocation_state:           {type: char(2),      comment: 州缩写, nullable: false}
+
+  olist_region:
+    description: 巴西 5 大区（N/NE/CO/SE/S）。region_id 与 sys_dept.id 的 401~405 一致，是数据权限的部门维度
+    columns:
+      region_id:      {type: bigint,      comment: 大区ID（与 sys_dept.id 一致）, key: PRI, nullable: false}
+      region_code:    {type: varchar(8),  comment: 大区代码：N/NE/CO/SE/S, nullable: false}
+      region_name:    {type: varchar(32), comment: 大区中文名, nullable: false}
+      region_name_en: {type: varchar(32), comment: 大区英文名, nullable: false}
+      sort:           {type: int,         comment: 显示顺序, nullable: false}
+
+  olist_state_region:
+    description: 巴西 27 个州 → 大区映射。按州分析时要关联它拿到大区
+    columns:
+      state:       {type: char(2),     comment: 州缩写, key: PRI, nullable: false}
+      state_name:  {type: varchar(64), comment: 州全名（葡萄牙语）, nullable: false}
+      region_id:   {type: bigint,      comment: 所属大区ID（olist_region.region_id）, nullable: false}
+      region_code: {type: varchar(8),  comment: 大区代码, nullable: false}
+    foreignKeys:
+      - {column: region_id, refTable: olist_region, refColumn: region_id}
+
+  # ────────────── 系统/权限表（保留，用于权限与脱敏演示）──────────────
+
+  sys_user:
+    description: 系统用户表（登录账户；密码明文存储仅用于教学演示）。销售业绩分析可关联它拿昵称
+    columns:
+      id:         {type: bigint,      comment: 主键ID, key: PRI, nullable: false}
+      username:   {type: varchar(64), comment: 登录用户名（唯一）, key: UNI, nullable: false}
+      password:   {type: varchar(128), comment: 登录密码（明文存储；默认脱敏列）, nullable: false}
+      nickname:   {type: varchar(64), comment: 昵称（展示用）}
+      status:     {type: varchar(16), comment: 状态：ACTIVE/DISABLED, nullable: false}
+      created_at: {type: timestamp,   comment: 创建时间, nullable: false}
+      updated_at: {type: timestamp,   comment: 更新时间, nullable: false}
+
+  sys_dept:
+    description: 部门表（树形）。400 是 Olist 事业部，401~405 是五大区；数据权限 DEPT 按这张表展开
+    columns:
+      id:         {type: bigint,       comment: 主键ID, key: PRI, nullable: false}
+      name:       {type: varchar(100), comment: 部门名称, nullable: false}
+      parent_id:  {type: bigint,       comment: 父部门ID（顶级为0）, nullable: false}
+      ancestors:  {type: varchar(500), comment: "祖先路径（逗号分隔ID链，如 0,100,400）", nullable: false}
+      sort:       {type: int,          comment: 显示顺序, nullable: false}
+      status:     {type: varchar(16),  comment: 状态：ACTIVE/DISABLED, nullable: false}
+      created_at: {type: timestamp,    comment: 创建时间, nullable: false}
+      updated_at: {type: timestamp,    comment: 更新时间, nullable: false}
+
+  user_profile:
+    description: 用户个人信息表（演示 SELF 数据权限；id_card / home_address 默认脱敏）
+    columns:
+      id:           {type: bigint,       comment: 主键ID, key: PRI, nullable: false}
+      user_id:      {type: bigint,       comment: 关联 sys_user.id（SELF 过滤列）, key: UNI, nullable: false}
+      real_name:    {type: varchar(50),  comment: 真实姓名, nullable: false}
+      id_card:      {type: char(18),     comment: 身份证号（默认脱敏列）, nullable: false}
+      home_address: {type: varchar(200), comment: 家庭住址（默认脱敏列）}
+      age:          {type: int,          comment: 年龄}
+      education:    {type: varchar(20),  comment: 学历}
+      created_at:   {type: datetime,     comment: 创建时间, nullable: false}
+      updated_at:   {type: datetime,     comment: 更新时间, nullable: false}
+
+views:
+
+  olist_geolocation_zip:
+    description: 邮编维度视图（按 zip 聚合经纬度，一个 zip 一行）。客户/卖家地理分析一律 JOIN 这个视图，不要 JOIN 100 万行明细表
+    columns:
+      zip_code_prefix: {type: char(5),      comment: 邮编前缀, key: PRI, nullable: false}
+      lat:             {type: "decimal(10,6)", comment: 平均纬度}
+      lng:             {type: "decimal(10,6)", comment: 平均经度}
+      point_count:     {type: bigint,        comment: 该 zip 的原始点数}
+
+# ════════════════════════════════════════════════════════════
+# 业务术语字典（lookupGlossary 的数据源）
+# ════════════════════════════════════════════════════════════
+
+glossary:
+
+  # ────────────── 元规则 ──────────────
+
+  - term: 时间锚点
+    description: >-
+      元规则。Olist 是冻结的历史快照：order_purchase_timestamp 范围 2016-09-04 ~ 2018-10-17。
+      2016 年只有零星订单，2018-09/10 数据不完整。所有相对时间（最近/近 N 个月/本月/上月/今年）
+      必须基于 (SELECT MAX(order_purchase_timestamp) FROM olist_orders) 作为"数据当前时间"，
+      严禁使用 NOW() 或 CURDATE()。
+    sqlFragment: |-
+      -- 错：用 NOW()，数据是 2016~2018 年的
+      WHERE order_purchase_timestamp >= DATE_SUB(NOW(), INTERVAL 3 MONTH)
+
+      -- 对：基于数据本身的最大时间
+      WHERE order_purchase_timestamp >= DATE_SUB(
+        (SELECT MAX(order_purchase_timestamp) FROM olist_orders), INTERVAL 3 MONTH)
+    synonyms: [时间基准, 数据时间, 当前时间, olist时间, 时间范围]
+
+  # ────────────── 相对时间 ──────────────
+
+  - term: 近1个月
+    description: 数据最大下单时间往前推 1 个月。
+    sqlFragment: order_purchase_timestamp >= DATE_SUB((SELECT MAX(order_purchase_timestamp) FROM olist_orders), INTERVAL 1 MONTH)
+    synonyms: [近一月, 最近1个月, 最近一个月, 过去一个月, 近一个月]
+
+  - term: 近3个月
+    description: 数据最大下单时间往前推 3 个月。
+    sqlFragment: order_purchase_timestamp >= DATE_SUB((SELECT MAX(order_purchase_timestamp) FROM olist_orders), INTERVAL 3 MONTH)
+    synonyms: [近三月, 最近3个月, 最近三个月, 过去三个月, 近三个月]
+
+  - term: 近6个月
+    description: 数据最大下单时间往前推 6 个月。
+    sqlFragment: order_purchase_timestamp >= DATE_SUB((SELECT MAX(order_purchase_timestamp) FROM olist_orders), INTERVAL 6 MONTH)
+    synonyms: [近半年, 最近半年, 过去半年, 近六个月]
+
+  - term: 近1年
+    description: 数据最大下单时间往前推 1 年。Olist 总跨度约 2 年，本口径覆盖后半段。
+    sqlFragment: order_purchase_timestamp >= DATE_SUB((SELECT MAX(order_purchase_timestamp) FROM olist_orders), INTERVAL 1 YEAR)
+    synonyms: [近一年, 最近1年, 最近一年, 过去一年]
+
+  - term: 本月
+    description: 数据最大下单时间所在的月份。
+    sqlFragment: "DATE_FORMAT(order_purchase_timestamp, '%Y-%m') = DATE_FORMAT((SELECT MAX(order_purchase_timestamp) FROM olist_orders), '%Y-%m')"
+    synonyms: [当月, 当前月, 这个月]
+
+  - term: 上月
+    description: 数据最大下单时间所在月份的前一个月。
+    sqlFragment: "DATE_FORMAT(order_purchase_timestamp, '%Y-%m') = DATE_FORMAT(DATE_SUB((SELECT MAX(order_purchase_timestamp) FROM olist_orders), INTERVAL 1 MONTH), '%Y-%m')"
+    synonyms: [上个月, 前一个月]
+
+  - term: 今年
+    description: 数据最大下单时间所在的年份。
+    sqlFragment: "YEAR(order_purchase_timestamp) = YEAR((SELECT MAX(order_purchase_timestamp) FROM olist_orders))"
+    synonyms: [本年, 当前年, 这一年]
+
+  # ────────────── 核心业务指标 ──────────────
+
+  - term: GMV
+    description: >-
+      成交总额。口径：olist_order_items 的 price + freight_value（含运费），
+      排除 order_status 为 canceled / unavailable 的订单。若用户问"商品销售额"，
+      则只 SUM(price)，不含运费。不要用 payment_value 代替 GMV。
+    sqlFragment: |-
+      SELECT SUM(oi.price + oi.freight_value) AS gmv
+      FROM olist_order_items oi
+      JOIN olist_orders o ON oi.order_id = o.order_id
+      WHERE o.order_status NOT IN ('canceled', 'unavailable')
+        AND o.order_purchase_timestamp >= <时间范围>
+    synonyms: [成交总额, 销售额, 交易额, 营收, revenue, 总销售额]
+
+  - term: 订单数
+    description: 去重订单数。口径：COUNT(DISTINCT order_id)，通常排除 canceled / unavailable，与 GMV 保持同一订单范围。
+    sqlFragment: |-
+      SELECT COUNT(DISTINCT o.order_id) AS order_cnt
+      FROM olist_orders o
+      WHERE o.order_status NOT IN ('canceled', 'unavailable')
+        AND o.order_purchase_timestamp >= <时间范围>
+    synonyms: [订单量, 单量, 成交单数, 订单总数]
+
+  - term: 客单价
+    description: >-
+      平均每单金额。公式：GMV / 订单数。两个分量分别用 SQL 聚合后，再用 calculate 做除法；
+      不要按 customer_unique_id 平均（那会变成客均消费，不是客单价）。
+    sqlFragment: |-
+      -- 1. 一条 SQL 同时取两个标量（口径必须与 GMV / 订单数一致）
+      SELECT SUM(oi.price + oi.freight_value) AS gmv,
+             COUNT(DISTINCT o.order_id) AS orders
+      FROM olist_order_items oi
+      JOIN olist_orders o ON oi.order_id = o.order_id
+      WHERE o.order_status NOT IN ('canceled','unavailable')
+        AND o.order_purchase_timestamp >= <时间范围>;
+
+      -- 2. calculate 公式
+      expression: "gmv / orders"
+      variables: {"gmv": <GMV>, "orders": <订单数>}
+    synonyms: [AOV, 平均订单金额, 笔单价, 平均客单价]
+
+  - term: 妥投率
+    description: 已妥投订单占全部订单的比例。口径：order_status = 'delivered' 的订单数 / 全部订单数 × 100。
+    sqlFragment: |-
+      SELECT SUM(o.order_status = 'delivered') / COUNT(*) * 100 AS delivered_rate
+      FROM olist_orders o
+      WHERE o.order_purchase_timestamp >= <时间范围>
+    synonyms: [签收率, 完成率, 履约率, delivered rate]
+
+  - term: 延迟率
+    description: >-
+      已妥投订单中，实际签收时间晚于承诺送达时间的比例。
+      分母只能取 order_status = 'delivered' 且 order_delivered_customer_date IS NOT NULL 的订单；
+      未妥投/空值订单不能进分母，否则延迟率会被低估。
+    sqlFragment: |-
+      SELECT
+        SUM(o.order_delivered_customer_date > o.order_estimated_delivery_date) * 100.0
+        / COUNT(*) AS late_rate
+      FROM olist_orders o
+      WHERE o.order_status = 'delivered'
+        AND o.order_delivered_customer_date IS NOT NULL
+        AND o.order_purchase_timestamp >= <时间范围>
+    synonyms: [超时率, 逾期率, 配送延迟率, late rate, 超时交付]
+
+  - term: 平均配送时长
+    description: 已妥投订单从下单到客户签收的平均天数。只对 order_delivered_customer_date 非空的订单计算。
+    sqlFragment: |-
+      SELECT AVG(TIMESTAMPDIFF(DAY, o.order_purchase_timestamp, o.order_delivered_customer_date)) AS avg_days
+      FROM olist_orders o
+      WHERE o.order_status = 'delivered'
+        AND o.order_delivered_customer_date IS NOT NULL
+    synonyms: [配送时效, 履约时长, 平均送达天数, 物流时长]
+
+  - term: 差评率
+    description: >-
+      1~2 星评价占全部评价的比例。一个订单可能有多条评价，先按 order_id 取最新一条
+      （review_creation_date 最大，同时间取 id 最大），再统计。
+    sqlFragment: |-
+      WITH latest_review AS (
+        SELECT r.*, ROW_NUMBER() OVER (
+          PARTITION BY r.order_id ORDER BY r.review_creation_date DESC, r.id DESC
+        ) AS rn
+        FROM olist_order_reviews r
+      )
+      SELECT SUM(review_score <= 2) / COUNT(*) * 100 AS bad_review_rate
+      FROM latest_review
+      WHERE rn = 1
+    synonyms: [差评占比, 低分率, 一星率, negative review rate]
+
+  - term: 复购率
+    description: >-
+      下过 2 单及以上的自然人占所有下过单的自然人的比例。必须用 customer_unique_id，
+      绝对不能用 customer_id（那是订单级，会严重高估复购率）。
+      默认只统计 delivered 订单。
+    sqlFragment: |-
+      WITH per_customer AS (
+        SELECT c.customer_unique_id, COUNT(DISTINCT o.order_id) AS order_cnt
+        FROM olist_orders o
+        JOIN olist_customers c ON o.customer_id = c.customer_id
+        WHERE o.order_status = 'delivered'
+        GROUP BY c.customer_unique_id
+      )
+      SELECT SUM(order_cnt >= 2) / COUNT(*) * 100 AS repeat_rate
+      FROM per_customer
+    synonyms: [回购率, 重复购买率, 复购客户占比, retention, repeat rate]
+
+  - term: 运费占比
+    description: 运费总额占订单总额（商品+运费）的比例。用于评估物流成本压力。
+    sqlFragment: |-
+      SELECT SUM(oi.freight_value) / SUM(oi.price + oi.freight_value) * 100 AS freight_ratio
+      FROM olist_order_items oi
+      JOIN olist_orders o ON oi.order_id = o.order_id
+      WHERE o.order_status NOT IN ('canceled','unavailable')
+    synonyms: [物流成本占比, 运费率, freight ratio]
+
+  - term: 卖家GMV
+    description: 按 seller_id 汇总的 GMV。olist_order_items 一行一个商品，直接 SUM(price+freight_value) 即可，不需要再去重订单。
+    sqlFragment: |-
+      SELECT oi.seller_id, SUM(oi.price + oi.freight_value) AS gmv
+      FROM olist_order_items oi
+      JOIN olist_orders o ON oi.order_id = o.order_id
+      WHERE o.order_status NOT IN ('canceled','unavailable')
+      GROUP BY oi.seller_id
+      ORDER BY gmv DESC
+    synonyms: [卖家销售额, 商家GMV, seller gmv, 卖家成交额]
+
+  - term: 品类GMV
+    description: >-
+      按品类汇总的 GMV。品类名是葡萄牙语，翻译路径：
+      olist_order_items.product_id → olist_products.product_category_name
+      → olist_category_translation.product_category_name_english。
+      610 个商品无品类，翻译表只有 71 条，翻不到时用 COALESCE 回退葡语原名或 'unknown'。
+    sqlFragment: |-
+      SELECT COALESCE(t.product_category_name_english, p.product_category_name, 'unknown') AS category,
+             SUM(oi.price + oi.freight_value) AS gmv
+      FROM olist_order_items oi
+      JOIN olist_orders o ON oi.order_id = o.order_id
+      LEFT JOIN olist_products p ON oi.product_id = p.product_id
+      LEFT JOIN olist_category_translation t ON p.product_category_name = t.product_category_name
+      WHERE o.order_status NOT IN ('canceled','unavailable')
+      GROUP BY 1
+      ORDER BY gmv DESC
+    synonyms: [类目GMV, 品类销售额, category gmv]
+
+  # ────────────── 计算指标 ──────────────
+
+  - term: 环比增长率
+    description: >-
+      相邻两期指标变化百分比。公式：(本期 - 上期) / 上期 × 100。
+      先用两条 SQL 各算一期的聚合值，再调 calculate 算最终比率；不要在 calculate 里做 SUM。
+    sqlFragment: |-
+      -- 1. 本期 GMV
+      SELECT SUM(oi.price + oi.freight_value) AS curr
+      FROM olist_order_items oi JOIN olist_orders o ON oi.order_id = o.order_id
+      WHERE o.order_status NOT IN ('canceled','unavailable')
+        AND DATE_FORMAT(o.order_purchase_timestamp,'%Y-%m') =
+            DATE_FORMAT((SELECT MAX(order_purchase_timestamp) FROM olist_orders),'%Y-%m');
+
+      -- 2. 上期 GMV
+      SELECT SUM(oi.price + oi.freight_value) AS prev
+      FROM olist_order_items oi JOIN olist_orders o ON oi.order_id = o.order_id
+      WHERE o.order_status NOT IN ('canceled','unavailable')
+        AND DATE_FORMAT(o.order_purchase_timestamp,'%Y-%m') =
+            DATE_FORMAT(DATE_SUB((SELECT MAX(order_purchase_timestamp) FROM olist_orders), INTERVAL 1 MONTH),'%Y-%m');
+
+      -- 3. calculate 公式
+      expression: "(curr - prev) / prev * 100"
+      variables: {"curr": <本期>, "prev": <上期>}
+    synonyms: [MoM, 月环比, 环比, 月度增长率, month over month]
+
+  - term: 贡献率
+    description: 某对象（品类/卖家/州）的 GMV 占总 GMV 的比例。公式：对象 GMV / 总 GMV × 100。
+    sqlFragment: |-
+      -- 1. 某对象 GMV（示例：品类）
+      SELECT SUM(oi.price + oi.freight_value) AS part
+      FROM olist_order_items oi JOIN olist_orders o ON oi.order_id = o.order_id
+      JOIN olist_products p ON oi.product_id = p.product_id
+      WHERE o.order_status NOT IN ('canceled','unavailable')
+        AND p.product_category_name = <品类>;
+
+      -- 2. 总 GMV（同口径）
+      SELECT SUM(oi.price + oi.freight_value) AS total
+      FROM olist_order_items oi JOIN olist_orders o ON oi.order_id = o.order_id
+      WHERE o.order_status NOT IN ('canceled','unavailable');
+
+      -- 3. calculate 公式
+      expression: "part / total * 100"
+      variables: {"part": <对象GMV>, "total": <总GMV>}
+    synonyms: [占比, 收入占比, share, contribution, 贡献度]

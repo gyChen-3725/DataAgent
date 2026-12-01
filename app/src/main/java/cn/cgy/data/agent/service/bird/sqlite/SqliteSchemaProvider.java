@@ -89,7 +89,7 @@ public class SqliteSchemaProvider implements SchemaProvider {
         return BirdMschemaFormatter.formatTables(current, List.copyOf(current.tables().keySet()));
     }
 
-    private Mschema schema() {
+    public Mschema schema() {
         if (schema == null) {
             schema = readSchema();
         }
@@ -229,13 +229,9 @@ public class SqliteSchemaProvider implements SchemaProvider {
     }
 
     private Connection openReadOnly() throws SQLException {
-        Connection conn = DriverManager.getConnection(jdbcUrl);
-        try {
-            conn.setReadOnly(true);
-        } catch (SQLException e) {
-            log.debug("[bird-eval] sqlite setReadOnly 失败，忽略：{}", e.getMessage());
-        }
-        return conn;
+        org.sqlite.SQLiteConfig config = new org.sqlite.SQLiteConfig();
+        config.setReadOnly(true);
+        return DriverManager.getConnection(jdbcUrl, config.toProperties());
     }
 
     private static boolean isTextType(String type) {

@@ -66,10 +66,15 @@ public class ExecuteSqlTool {
             String sql,
             @ToolParam(description = "用户身份标识。参数名必须是 userId，由框架自动注入真实值", required = false)
             String userId) {
+        Execution execution = executeReadOnly(sql, userId);
+        return execution.result() == null ? execution.message() : format(execution.result());
+    }
 
+    /** Shared execution boundary. Rows are returned only after masking. */
+    public Execution executeReadOnly(String sql, String userId) {
         if (StringUtils.isBlank(sql)) {
-            return "❌ 参数错误：sql 为空。本工具只接受模型提供的 `sql` 参数。" +
-                    "请重新调用 executeSql，把 SQL 语句放在 `sql` 参数中。";
+            return new Execution(null, true, "❌ 参数错误：sql 为空。本工具只接受模型提供的 `sql` 参数。" +
+                    "请重新调用 executeSql，把 SQL 语句放在 `sql` 参数中。");
         }
 
         log.info("[DataAgent] executeSql 入参 | userId={}, sql={}", userId, sql);
@@ -77,9 +82,9 @@ public class ExecuteSqlTool {
         // 1. 强制校验兜底
         ValidationResult vr = guard.validate(sql);
         if (!vr.valid()) {
-            return "❌ 已拦截（未执行）。原因：" + vr.reason()
+            return new Execution(null, true, "❌ 已拦截（未执行）。原因：" + vr.reason()
                     + "\n请根据原因重写 SQL：统计问题优先改为 GROUP BY 聚合；明细问题先按主表稳定分页；"
-                    + "一对多明细请先聚合或按主键二次钻取，不要一次性展开大结果集。";
+                    + "一对多明细请先聚合或按主键二次钻取，不要一次性展开大结果集。");
         }
         String safeSql = vr.safeSql();
 
@@ -87,7 +92,8 @@ public class ExecuteSqlTool {
         Long uid = parseUserId(userId);
         if (uid == null) {
             log.error("[DataAgent] executeSql userId 未注入（值={}），运行时工具参数注入异常", userId);
-            return "❌ 内部错误：用户身份未注入，无法执行 SQL。请告知用户稍后重试，若持续出现请重新登录。";
+            return new Execution(null, true,
+                    "❌ 内部错误：用户身份未注入，无法执行 SQL。请告知用户稍后重试，若持续出现请重新登录。");
         }
         String finalSql;
         if (!dataPermissionEnabled) {
@@ -98,9 +104,9 @@ public class ExecuteSqlTool {
                 finalSql = dataScopeRewriter.rewrite(safeSql, ctx);
             } catch (DataScopeRewriter.RewriteException e) {
                 log.warn("[DataAgent] 数据权限改写失败（已拦截）：{}", e.getMessage());
-                return "❌ 已拦截（数据权限改写失败）。原因：" + e.getMessage()
+                return new Execution(null, true, "❌ 已拦截（数据权限改写失败）。原因：" + e.getMessage()
                         + "\n请检查 SQL 语法并重写。若涉及 LEFT JOIN 受权限控制表，请将右表过滤条件放入 JOIN ON，"
-                        + "或先过滤右表子查询后再 LEFT JOIN；如果业务只需要有匹配数据，请改用 INNER JOIN。";
+                        + "或先过滤右表子查询后再 LEFT JOIN；如果业务只需要有匹配数据，请改用 INNER JOIN。");
             }
         }
 
@@ -109,10 +115,10 @@ public class ExecuteSqlTool {
         if (!precheck.allowed()) {
             log.warn("[DataAgent] EXPLAIN 预检查拦截 | reason={} | sql={}",
                     precheck.reason(), truncate(finalSql, 300));
-            return "❌ 已拦截（EXPLAIN 预检查）。原因：" + precheck.reason()
+            return new Execution(null, true, "❌ 已拦截（EXPLAIN 预检查）。原因：" + precheck.reason()
                     + "\n请重写 SQL：统计问题优先用 GROUP BY 聚合；明细问题增加选择性 WHERE，"
                     + "并按主表主键或时间字段稳定分页；一对多关系请先对子表聚合后 JOIN，"
-                    + "或先查主键列表再按主键二次钻取。";
+                    + "或先查主键列表再按主键二次钻取。");
         }
 
         // 4. 执行
@@ -132,8 +138,10 @@ public class ExecuteSqlTool {
                     result.durationMs(), truncate(result.error(), 300), truncate(finalSql, 300));
         }
 
-        return format(result);
+        return new Execution(result, false, result.error());
     }
+
+    public record Execution(SqlResult result, boolean rejected, String message) { }
 
     // ── LLM 友好的输出格式化 ──
 

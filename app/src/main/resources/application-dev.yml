@@ -1,0 +1,147 @@
+server:
+  address: 127.0.0.1
+  port: 8889
+  servlet:
+    encoding:
+      charset: UTF-8
+      force: true
+      enabled: true
+
+# 本地开发 profile：依赖 infra/compose.yaml + infra/compose.dev.yaml 的容器。
+# 敏感值优先读环境变量，未设置时用本机开发默认值（只适用于 localhost）。
+spring:
+  autoconfigure:
+    exclude:
+      - org.springframework.ai.model.zhipuai.autoconfigure.ZhiPuAiChatAutoConfiguration
+      - org.springframework.ai.model.zhipuai.autoconfigure.ZhiPuAiEmbeddingAutoConfiguration
+  datasource:
+    url: jdbc:mysql://127.0.0.1:3306/data_agent?useUnicode=true&characterEncoding=utf8&useSSL=false&serverTimezone=GMT%2B8&allowPublicKeyRetrieval=true
+    username: ${MYSQL_USER:data_agent}
+    password: ${MYSQL_PASSWORD:data_agent}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    hikari:
+      maximum-pool-size: 5
+  ai:
+    deepseek:
+      # 本地没有真实 key 时用占位值保证应用能启动；聊天调用会失败，填入真实 key 即可。
+      api-key: ${DEEPSEEK_API_KEY:sk-local-dev-placeholder}
+      base-url: https://api.deepseek.com
+      chat:
+        options:
+          model: ${DEEPSEEK_MODEL:deepseek-v4-flash}
+          temperature: 0.7
+    openai:
+      api-key: ${DASHSCOPE_API_KEY:sk-local-dev-placeholder}
+      base-url: https://dashscope.aliyuncs.com/compatible-mode/
+      chat:
+        options:
+          model: ${DASHSCOPE_CHAT_MODEL:qwen-plus}
+          temperature: 0.7
+      embedding:
+        options:
+          model: ${DASHSCOPE_EMBEDDING_MODEL:text-embedding-v4}
+    zhipuai:
+      api-key: empty
+  servlet:
+    multipart:
+      enabled: true
+      max-file-size: 100MB
+      max-request-size: 300MB
+  data:
+    redis:
+      host: ${REDIS_HOST:127.0.0.1}
+      port: ${REDIS_PORT:6379}
+      database: 0
+      timeout: 5s
+      password: ${REDIS_PASSWORD:redis-local}
+
+# 项目根目录下的 skills/；在 IDE 里以项目根目录为工作目录时直接用 ./skills
+skills:
+  directory: ${SKILLS_DIR:./skills}
+
+deploy:
+  mode: standalone
+
+agentscope:
+  state-directory: ./data/agentscope-state
+
+data-agent:
+  eval:
+    enabled: true        # 评测接口只在本机 dev profile 中注册
+  bird-eval:
+    max-rounds: 50
+    temperature: 0.0
+    question-timeout-seconds: 420
+  sql-workflow:
+    chat-enabled: ${SQL_WORKFLOW_CHAT_ENABLED:false}
+    bird-enabled: ${SQL_WORKFLOW_BIRD_ENABLED:false}
+    max-repairs: ${SQL_WORKFLOW_MAX_REPAIRS:0}
+  schema:
+    provider: yml
+    file: schema/data_agent-olist.yml
+    mschema:
+      exclude-tables: data_agent_*
+      refresh-cron: "0 0 3 * * *"
+  safety:
+    max-rows: 200
+    max-joins: 3
+    query-timeout-seconds: 30
+  explain-precheck:
+    timeout-seconds: 5
+    max-estimated-rows: 100000
+  data-permission:
+    enabled: true
+  sensitive-filter:
+    enabled: true
+    mask-fields: >-
+      sys_user.password,
+      user_profile.id_card,
+      user_profile.home_address,
+      olist_customers.customer_unique_id,
+      olist_customers.customer_zip_code_prefix,
+      olist_order_reviews.review_comment_title,
+      olist_order_reviews.review_comment_message
+  chart:
+    mcp-url: http://127.0.0.1:3033/mcp
+
+minio:
+  endpoint: http://127.0.0.1:19000/
+  access-key: ${MINIO_ROOT_USER:dataagentadmin}
+  secret-key: ${MINIO_ROOT_PASSWORD:minio-local}
+  bucket-name: data-agent-files
+
+embeddings:
+  store:
+    host: ${POSTGRES_HOST:127.0.0.1}
+    port: ${POSTGRES_PORT:5433}
+    database: ${POSTGRES_DB:vector_store}
+    user: ${POSTGRES_USER:data_agent}
+    password: ${POSTGRES_PASSWORD:postgres-local}
+
+multimodal:
+  model: ${MULTIMODAL_MODEL:qwen3.6-flash}
+  temperature: 0.7
+
+file:
+  max-count: 3
+  max-size-mb: 100
+  large-file-threshold: 10000
+  text-max-length: 20000
+
+tavily:
+  api-key: ${TAVILY_API_KEY:}
+  mcp-url: https://mcp.tavily.com/mcp/
+
+logging:
+  file:
+    name: ${DATA_AGENT_LOG_FILE:logs/dataagent.log}
+  logback:
+    rollingpolicy:
+      max-file-size: 20MB
+      max-history: 14
+      total-size-cap: 1GB
+  level:
+    cn.cgy.data.agent: INFO
+    io.agentscope: INFO
+    org.springframework.ai: INFO
+    io.modelcontextprotocol.client: ERROR

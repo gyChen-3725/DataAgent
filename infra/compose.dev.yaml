@@ -1,0 +1,61 @@
+# =============================================================================
+# 本地开发覆盖文件：只替换“需要构建/会拉大镜像”的服务，Java 应用仍在 IDE 里跑。
+#
+# 用法（在项目根目录）：
+#   docker compose --env-file infra/.env \
+#     -f infra/compose.yaml -f infra/compose.dev.yaml \
+#     up -d redis pgvector minio minio-init mcp-echarts
+#
+# 复用本机已有镜像：
+#   mysql:8.0                  （已在 dataagent-mysql-1 运行，不重建）
+#   minio/minio:latest         （自带 mc / curl，不再从 Go 源码构建）
+#   pgvector/pgvector:pg16     （生产 compose 用 pg17，这里用本机已有 pg16）
+#   node:24-alpine             （mcp-echarts 开发镜像）
+#
+# 只拉 redis:7.4-alpine 一个小镜像；pgvector 使用独立卷，避免 pg16/pg17 数据目录冲突。
+# =============================================================================
+
+services:
+
+  redis:
+    image: redis:7.4-alpine
+
+  pgvector:
+    image: pgvector/pgvector:pg16
+    volumes:
+      - pgvector-dev-data:/var/lib/postgresql/data
+
+  minio:
+    image: minio/minio:latest
+    build: !reset null
+    command: ["server", "/data", "--address", ":19000", "--console-address", ":19001"]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://127.0.0.1:19000/minio/health/live || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+
+  minio-init:
+    image: minio/minio:latest
+    build: !reset null
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        until mc alias set local http://minio:19000 "$$MINIO_ROOT_USER" "$$MINIO_ROOT_PASSWORD"; do
+          echo "waiting for minio...";
+          sleep 2;
+        done
+        mc mb --ignore-existing local/data-agent-files
+        mc mb --ignore-existing local/data-agent-charts
+        mc anonymous set download local/data-agent-charts
+
+  mcp-echarts:
+    build:
+      context: ./docker/mcp-echarts
+      dockerfile: Dockerfile.dev
+      args:
+        NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmmirror.com}
+
+volumes:
+  pgvector-dev-data:

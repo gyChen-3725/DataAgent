@@ -4,7 +4,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * schema 字典的内存模型（由 data_agent.yml 加载）。record 嵌套聚合在一个文件，与 YAML 结构一一对应。
+ * schema 字典的内存模型（由 data-agent.schema.file 指向的 YAML 加载）。record 嵌套聚合在一个文件，与 YAML 结构一一对应。
  */
 public final class SchemaCatalog {
 

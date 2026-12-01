@@ -8,6 +8,8 @@ import cn.cgy.data.agent.service.eval.AgentDiagnoseService;
 import cn.cgy.data.agent.service.eval.AgentEvalJudgeService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Profile;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -20,6 +22,8 @@ import org.springframework.web.bind.annotation.RestController;
  */
 @Slf4j
 @RestController
+@Profile("dev")
+@ConditionalOnProperty(name = "data-agent.eval.enabled", havingValue = "true")
 @RequestMapping("/agent/eval")
 @RequiredArgsConstructor
 public class AgentEvalController {

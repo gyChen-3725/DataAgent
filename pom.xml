@@ -54,6 +54,10 @@
             <resource>
                 <directory>src/main/resources</directory>
                 <filtering>true</filtering>
+                <excludes>
+                    <!-- 本地私有配置只由外部文件或环境变量提供，不能打进发布 JAR。 -->
+                    <exclude>application.yml</exclude>
+                </excludes>
             </resource>
         </resources>
         <plugins>
@@ -62,6 +66,9 @@
                 <artifactId>maven-resources-plugin</artifactId>
                 <configuration>
                     <nonFilteredFileExtensions>
+                        <!-- YAML 里的 ${ENV:default} 由 Spring 解析，不能被 Maven 过滤掉 -->
+                        <nonFilteredFileExtension>yml</nonFilteredFileExtension>
+                        <nonFilteredFileExtension>yaml</nonFilteredFileExtension>
                         <nonFilteredFileExtension>xlsx</nonFilteredFileExtension>
                         <nonFilteredFileExtension>xls</nonFilteredFileExtension>
                         <nonFilteredFileExtension>docx</nonFilteredFileExtension>

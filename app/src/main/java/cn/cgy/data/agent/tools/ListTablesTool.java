@@ -6,7 +6,7 @@ import org.springframework.stereotype.Component;
 
 /**
  * 列出当前数据库全部表与视图（含中文描述 + 关联表）。
- * 数据源由 SchemaProvider 决定——MSchema 模式读实时数据库，YAML 模式读 data_agent.yml。
+ * 数据源由 SchemaProvider 决定——MSchema 模式读实时数据库，YAML 模式读 data-agent.schema.file 指向的字典。
  */
 @Component
 public class ListTablesTool {

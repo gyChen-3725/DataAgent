@@ -14,8 +14,8 @@ import java.util.Map;
 import java.util.stream.Collectors;
 
 /**
- * YAML 实现——读取 classpath:schema/data_agent.yml，输出与传统格式一致。
- * 仅在 provider=yml 时激活。
+ * YAML 实现——读取 data-agent.schema.file 指向的字典（默认 schema/data_agent-olist.yml），
+ * 输出与传统格式一致。仅在 provider=yml 时激活。
  */
 @Slf4j
 @Service
@@ -32,7 +32,7 @@ public class YamlSchemaProvider implements SchemaProvider {
     public String listTables() {
         List<TableEntry> all = catalog.listAll();
         if (all.isEmpty()) {
-            return "schema 字典为空——可能是配置文件未加载，请联系运维检查 schema/data_agent.yml。";
+            return "schema 字典为空——可能是配置文件未加载，请联系运维检查 data-agent.schema.file 指向的 YAML。";
         }
         StringBuilder sb = new StringBuilder();
         sb.append("当前数据库共 ").append(all.size()).append(" 个表/视图（YAML 静态字典）：\n\n");

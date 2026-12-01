@@ -1,6 +1,7 @@
 package cn.cgy.data.agent.service.bird.sqlite;
 
 import lombok.extern.slf4j.Slf4j;
+import org.sqlite.SQLiteConfig;
 
 import java.sql.Connection;
 import java.sql.DriverManager;
@@ -14,23 +15,30 @@ import java.util.List;
 /**
  * Transparent SQLite executor for BIRD evaluation.
  *
- * <p>The SQL is passed to SQLite exactly as supplied. This executor deliberately
- * performs no validation, rewriting, timeout, read-only enforcement, result
- * formatting, or row-limit injection.</p>
+ * <p>The SQL is passed to SQLite exactly as supplied. The database connection
+ * is opened read-only so agent verification cannot change benchmark data.
+ * SQL is not rewritten. Tool output keeps the total row count and a bounded
+ * preview so exploratory queries do not flood the agent context.</p>
  */
 @Slf4j
 public class SqliteQueryExecutor {
 
+    private static final int QUERY_TIMEOUT_SECONDS = 30;
+    private static final int MAX_PREVIEW_ROWS = 100;
     private final String jdbcUrl;
+    private final SQLiteConfig sqliteConfig;
 
     public SqliteQueryExecutor(String sqlitePath) {
         this.jdbcUrl = "jdbc:sqlite:" + sqlitePath;
+        this.sqliteConfig = new SQLiteConfig();
+        this.sqliteConfig.setReadOnly(true);
     }
 
     public ExecutionResult execute(String sql) {
         long start = System.currentTimeMillis();
-        try (Connection connection = DriverManager.getConnection(jdbcUrl);
+        try (Connection connection = DriverManager.getConnection(jdbcUrl, sqliteConfig.toProperties());
              Statement statement = connection.createStatement()) {
+            statement.setQueryTimeout(QUERY_TIMEOUT_SECONDS);
             boolean hasResultSet = statement.execute(sql);
             if (!hasResultSet) {
                 return ExecutionResult.error(
@@ -57,14 +65,20 @@ public class SqliteQueryExecutor {
         }
 
         List<List<Object>> rows = new ArrayList<>();
+        long rowCount = 0;
         while (resultSet.next()) {
+            rowCount++;
+            if (rows.size() >= MAX_PREVIEW_ROWS) {
+                continue;
+            }
             List<Object> row = new ArrayList<>(columnCount);
             for (int i = 1; i <= columnCount; i++) {
                 row.add(resultSet.getObject(i));
             }
             rows.add(row);
         }
-        return ExecutionResult.success(columns, rows, System.currentTimeMillis() - start);
+        return ExecutionResult.success(columns, rows, rowCount,
+                System.currentTimeMillis() - start);
     }
 
     /**
@@ -77,15 +91,18 @@ public class SqliteQueryExecutor {
             List<String> columns,
             List<List<Object>> rows,
             long rowCount,
-            long durationMs) {
+            long durationMs,
+            boolean rowsTruncated) {
 
         static ExecutionResult success(List<String> columns, List<List<Object>> rows,
+                                       long rowCount,
                                        long durationMs) {
-            return new ExecutionResult(true, null, columns, rows, rows.size(), durationMs);
+            return new ExecutionResult(true, null, columns, rows, rowCount,
+                    durationMs, rowCount > rows.size());
         }
 
         static ExecutionResult error(String error, long durationMs) {
-            return new ExecutionResult(false, error, List.of(), List.of(), 0, durationMs);
+            return new ExecutionResult(false, error, List.of(), List.of(), 0, durationMs, false);
         }
     }
 }

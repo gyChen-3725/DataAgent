@@ -21,6 +21,9 @@ import net.sf.jsqlparser.statement.select.SetOperationList;
 import net.sf.jsqlparser.statement.select.WithItem;
 import org.springframework.stereotype.Component;
 
+import java.util.ArrayList;
+import java.util.List;
+
 
 /**
  * 数据权限 SQL 改写器。
@@ -136,7 +139,14 @@ public class DataScopeRewriter {
                     if (j.getOnExpression() == null) {
                         throw new RewriteException("LEFT JOIN 受权限控制表缺少 ON 条件。请补充明确 JOIN ON，或先过滤右表子查询后再 LEFT JOIN", null);
                     }
-                    j.setOnExpression(new AndExpression(j.getOnExpression(), cond));
+                    // JSqlParser 5.1 的 setOnExpression 会往 onExpressions 列表里追加，
+                    // 直接调用会序列化出两个 ON；这里整体替换列表。
+                    List<Expression> ons = new ArrayList<>(j.getOnExpressions());
+                    if (ons.isEmpty()) {
+                        ons.add(j.getOnExpression());
+                    }
+                    ons.replaceAll(on -> new AndExpression(on, cond));
+                    j.setOnExpressions(ons);
                 } else {
                     newWhere = appendCondition(newWhere, cond);
                 }

@@ -5,7 +5,10 @@ import cn.cgy.data.agent.domain.dto.BirdEvalRequest;
 import cn.cgy.data.agent.domain.dto.BirdEvalResponse;
 import cn.cgy.data.agent.prompt.BirdEvalPrompts;
 import cn.cgy.data.agent.service.AgentScopeToolAdapter;
+import cn.cgy.data.agent.service.SqlWorkflow;
 import cn.cgy.data.agent.service.bird.BirdEvalToolFactory.BirdToolBundle;
+import cn.cgy.data.agent.service.bird.sqlite.SqliteQueryExecutor;
+import cn.cgy.data.agent.service.bird.sqlite.SqliteSchemaProvider;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.agentscope.core.ReActAgent;
 import io.agentscope.core.agent.RuntimeContext;
@@ -21,6 +24,7 @@ import org.springframework.ai.support.ToolCallbacks;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.Objects;
 import java.util.stream.Collectors;
@@ -28,10 +32,8 @@ import java.util.stream.Collectors;
 /**
  * BIRD single-question evaluation service.
  *
- * <p>This service builds a separate AgentScope ReActAgent for the BIRD text-to-SQL task.
- * It must not share the production data-agent's SQL validation or permission
- * pipeline because BIRD compares the submitted SQL directly through its own
- * execution-result metric.</p>
+ * <p>The shared workflow uses a SQLite execution policy that preserves candidate
+ * SQL for EX scoring. The legacy AgentScope route remains available for regression.</p>
  */
 @Slf4j
 @Service
@@ -41,6 +43,12 @@ public class BirdEvalService {
 
     private final BirdEvalToolFactory toolFactory;
     private final ObjectMapper objectMapper;
+    private final SqlWorkflow workflow;
+
+    @Value("${data-agent.sql-workflow.bird-enabled:false}")
+    private boolean workflowEnabled;
+    @Value("${data-agent.sql-workflow.max-repairs:0}")
+    private int workflowRepairs;
 
     @Value("${spring.ai.deepseek.base-url}")
     private String baseUrl;
@@ -52,11 +60,14 @@ public class BirdEvalService {
     private double temperature;
     @Value("${data-agent.bird-eval.max-rounds:" + DEFAULT_MAX_ROUNDS + "}")
     private int defaultMaxRounds;
+    @Value("${data-agent.bird-eval.question-timeout-seconds:420}")
+    private int questionTimeoutSeconds;
     private Model chatModel;
 
-    public BirdEvalService(BirdEvalToolFactory toolFactory, ObjectMapper objectMapper) {
+    public BirdEvalService(BirdEvalToolFactory toolFactory, ObjectMapper objectMapper, SqlWorkflow workflow) {
         this.toolFactory = toolFactory;
         this.objectMapper = objectMapper;
+        this.workflow = workflow;
     }
 
     @PostConstruct
@@ -74,18 +85,51 @@ public class BirdEvalService {
         String questionId = text(req.questionId());
         String dbId = text(req.dbId());
 
+        if (workflowEnabled) {
+            return evalWorkflow(req, start);
+        }
+
         try {
-            BirdAgentOutput output = callAgent(req, buildQuery(req));
-            String sql = output.getSql() == null ? "" : output.getSql().trim();
+            String sql = callAgent(req, buildQuery(req));
             if (sql.isBlank()) {
                 return fail(questionId, dbId, "agent returned blank SQL", start);
             }
+            log.info("[bird-eval] question completed | questionId={} dbId={} durationMs={}",
+                    questionId, dbId, System.currentTimeMillis() - start);
             return new BirdEvalResponse(true, sql, null, System.currentTimeMillis() - start);
         } catch (Exception e) {
             log.warn("[bird-eval] agent execution failed | questionId={} err={}",
                     questionId, e.getMessage(), e);
             return fail(questionId, dbId, "agent execution failed: " + e.getMessage(), start);
         }
+    }
+
+    private BirdEvalResponse evalWorkflow(BirdEvalRequest req, long start) {
+        var input = new SqlWorkflow.Request("SQLite", text(req.questionId()), req.question(),
+                BirdEvalPrompts.COMMON_INSTRUCTIONS, req.evidence(), workflowRepairs);
+        var executor = new SqliteQueryExecutor(req.sqlitePath());
+        // The configured model time is shared across attempts. SQLite has its own query timeout.
+        var modelBudget = Duration.ofSeconds(questionTimeoutSeconds);
+        var result = workflow.run(input,
+                () -> new SqlWorkflow.Context(new SqliteSchemaProvider(req.sqlitePath()).schema(), List.of()),
+                SqlWorkflow.modelGenerator(chatModel, temperature, modelBudget.dividedBy(input.maxRepairs() + 1L)),
+                sql -> {
+                    var observation = executor.execute(sql);
+                    String error = observation.error();
+                    String hint = error != null && error.contains("[SQLITE_ERROR]")
+                            && (error.contains("no such column") || error.contains("no such table")
+                                || error.contains("syntax error") || error.contains("ambiguous column name"))
+                            ? error : null;
+                    return new SqlWorkflow.Execution<>(sql, observation.rowCount(), observation.rowsTruncated(),
+                            observation, observation.ok() ? null : "SQLITE_EXECUTION", hint);
+                });
+        if (!result.success()) {
+            return fail(text(req.questionId()), text(req.dbId()),
+                    result.errorCode() + " (runId=" + result.runId() + ")", start);
+        }
+        log.info("[bird-eval] workflow completed | questionId={} dbId={} runId={}",
+                req.questionId(), req.dbId(), result.runId());
+        return new BirdEvalResponse(true, result.candidateSql(), null, System.currentTimeMillis() - start);
     }
 
     public BirdEvalResponse evalBaseline(BirdEvalRequest req) {
@@ -123,7 +167,8 @@ public class BirdEvalService {
     }
 
     private ReActAgent buildAgent(BirdEvalRequest req) {
-        BirdToolBundle bundle = toolFactory.create(req.sqlitePath(), buildReviewContext(req));
+        BirdToolBundle bundle = toolFactory.create(req.sqlitePath(), buildReviewContext(req),
+                text(req.questionId()), text(req.dbId()));
         Toolkit toolkit = new Toolkit();
         for (var callback : ToolCallbacks.from(bundle.listTablesTool(),
                 bundle.describeTablesTool(), bundle.verifySqlTool())) {
@@ -139,11 +184,27 @@ public class BirdEvalService {
                 .build();
     }
 
-    private BirdAgentOutput callAgent(BirdEvalRequest req, String query) throws Exception {
-        String json = Objects.requireNonNull(buildAgent(req)
-                .call(query, BirdAgentOutput.class, RuntimeContext.empty()).block(),
+    private String callAgent(BirdEvalRequest req, String query) {
+        String response = Objects.requireNonNull(buildAgent(req)
+                .call(query, RuntimeContext.empty())
+                .block(Duration.ofSeconds(questionTimeoutSeconds)),
                 "AgentScope BIRD agent returned no response").getTextContent();
-        return objectMapper.readValue(json, BirdAgentOutput.class);
+        try {
+            return BirdSqlOutputParser.parse(response, objectMapper);
+        } catch (IllegalArgumentException e) {
+            log.warn("[bird-eval] invalid final output | questionId={} dbId={} chars={} prefix={}",
+                    req.questionId(), req.dbId(), response == null ? 0 : response.length(),
+                    outputPrefix(response));
+            throw e;
+        }
+    }
+
+    private static String outputPrefix(String response) {
+        if (response == null) {
+            return "";
+        }
+        String normalized = response.replaceAll("\\s+", " ").trim();
+        return normalized.substring(0, Math.min(normalized.length(), 400));
     }
 
     private int resolveMaxRounds(BirdEvalRequest req) {

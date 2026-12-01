@@ -35,6 +35,7 @@ import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -58,6 +59,7 @@ public class AgentScopeChatRuntime {
     private final DescribeTablesTool describeTables;
     private final ValidateSqlTool validateSql;
     private final ExecuteSqlTool executeSql;
+    private final SqlWorkflow sqlWorkflow;
     private final CalculateTool calculate;
     private final AnalyzeFileTool analyzeFile;
     private final TimeTool time;
@@ -73,6 +75,9 @@ public class AgentScopeChatRuntime {
     @Value("${agentscope.state-directory:./data/agentscope-state}") private String stateDirectory;
     @Value("${deploy.mode:standalone}") private String deployMode;
     @Value("${skills.directory}") private String skillsDirectory;
+    @Value("${data-agent.sql-workflow.chat-enabled:false}") private boolean sqlWorkflowEnabled;
+    @Value("${data-agent.sql-workflow.model-timeout-seconds:90}") private int sqlWorkflowTimeout;
+    @Value("${data-agent.sql-workflow.max-repairs:0}") private int sqlWorkflowRepairs;
 
     private AgentStateStore stateStore;
     private AgentScopePauseTracker pauseTracker;
@@ -82,7 +87,7 @@ public class AgentScopeChatRuntime {
                                  FileManageService files, UserContextBuilder userContext,
                                  SkillManager skills, SchemaCatalogService schema,
                                  ListTablesTool listTables, DescribeTablesTool describeTables,
-                                 ValidateSqlTool validateSql, ExecuteSqlTool executeSql,
+                                 ValidateSqlTool validateSql, ExecuteSqlTool executeSql, SqlWorkflow sqlWorkflow,
                                  CalculateTool calculate, AnalyzeFileTool analyzeFile, TimeTool time,
                                  @Qualifier("chartMcpSyncClient") McpSyncClient chartClient,
                                  @Nullable @Qualifier("tavilyMcpSyncClient") McpSyncClient tavilyClient,
@@ -97,6 +102,7 @@ public class AgentScopeChatRuntime {
         this.describeTables = describeTables;
         this.validateSql = validateSql;
         this.executeSql = executeSql;
+        this.sqlWorkflow = sqlWorkflow;
         this.calculate = calculate;
         this.analyzeFile = analyzeFile;
         this.time = time;
@@ -132,7 +138,7 @@ public class AgentScopeChatRuntime {
                 }
             }
             input.add(new UserMessage(query));
-            HarnessAgent agent = buildAgent(Long.parseLong(userId), online, conversationFiles, attachments);
+            HarnessAgent agent = buildAgent(conversationId, Long.parseLong(userId), online, conversationFiles, attachments);
             Active run = new Active(agent, userId);
             active.put(conversationId, run);
             RuntimeContext context = RuntimeContext.builder()
@@ -226,16 +232,27 @@ public class AgentScopeChatRuntime {
         pauseTracker.completed(conversationId, userId, "INTERRUPTED".equals(status), "ERROR".equals(status));
     }
 
-    private HarnessAgent buildAgent(long userId, boolean online, List<DataAgentFile> conversationFiles,
+    private HarnessAgent buildAgent(String conversationId, long userId, boolean online, List<DataAgentFile> conversationFiles,
                                  List<String> currentFileIds) {
         Toolkit toolkit = new Toolkit();
         register(toolkit, false, ToolCallbacks.from(time));
-        AgentScopeToolGroups.register(toolkit, mapper, "data_analysis",
-                "数据查询与分析：先查看表和业务术语，再校验并执行只读 SQL。",
-                false, ToolCallbacks.from(listTables, describeTables, validateSql, calculate));
-        AgentScopeToolGroups.register(toolkit, mapper, "data_query",
-                "执行经过权限校验的只读 SQL 查询；仅在需要查询数据时启用。",
-                true, ToolCallbacks.from(executeSql));
+        if (sqlWorkflowEnabled) {
+            int repairs = Math.clamp(sqlWorkflowRepairs, 0, 2);
+            var perCallTimeout = Duration.ofSeconds(sqlWorkflowTimeout).dividedBy(repairs + 1L);
+            var generator = SqlWorkflow.modelGenerator(model, 0.0, perCallTimeout);
+            var query = new BusinessSqlWorkflowTool(sqlWorkflow, schema, executeSql, generator, conversationId, repairs);
+            AgentScopeToolGroups.register(toolkit, mapper, "data_analysis",
+                    "查看表结构和进行确定性计算。", false, ToolCallbacks.from(listTables, describeTables, calculate));
+            AgentScopeToolGroups.register(toolkit, mapper, "data_query",
+                    "将完整的业务查询需求交给共享 SQL 工作流。", true, ToolCallbacks.from(query));
+        } else {
+            AgentScopeToolGroups.register(toolkit, mapper, "data_analysis",
+                    "数据查询与分析：先查看表和业务术语，再校验并执行只读 SQL。",
+                    false, ToolCallbacks.from(listTables, describeTables, validateSql, calculate));
+            AgentScopeToolGroups.register(toolkit, mapper, "data_query",
+                    "执行经过权限校验的只读 SQL 查询；仅在需要查询数据时启用。",
+                    true, ToolCallbacks.from(executeSql));
+        }
         if (!conversationFiles.isEmpty()) register(toolkit, false, ToolCallbacks.from(analyzeFile));
         AgentScopeToolGroups.register(toolkit, mapper, "glossary",
                 "查询业务术语的标准口径，写 SQL 前应先使用。", false,
@@ -246,7 +263,7 @@ public class AgentScopeChatRuntime {
         if (online && tavilyClient != null) register(toolkit, false,
                 new SyncMcpToolCallbackProvider(List.of(tavilyClient)).getToolCallbacks());
 
-        String prompt = SystemPrompt.build(userContext.build(userId));
+        String prompt = SystemPrompt.build(userContext.build(userId), sqlWorkflowEnabled);
         prompt = SessionFilePromptBuilder.append(prompt, conversationFiles, currentFileIds);
         HarnessAgent.Builder builder = HarnessAgent.builder().name("dodo-chat").model(model).sysPrompt(prompt)
                 .toolkit(toolkit).stateStore(stateStore).enableTaskList().maxIters(100)

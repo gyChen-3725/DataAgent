@@ -74,6 +74,8 @@ public class BirdVerifySqlTool {
     private final SqliteQueryExecutor executor;
     private final String requestContext;
     private final ObjectMapper objectMapper;
+    private final String questionId;
+    private final String dbId;
     private final Map<String, Map<String, ColumnDescription>> columnDescriptions;
     private final Set<String> textColumnNames;
     private final Set<String> integerColumnNames;
@@ -83,11 +85,15 @@ public class BirdVerifySqlTool {
     public BirdVerifySqlTool(String sqlitePath,
                              SqliteQueryExecutor executor,
                              String requestContext,
-                             ObjectMapper objectMapper) {
+                             ObjectMapper objectMapper,
+                             String questionId,
+                             String dbId) {
         this.sqlitePath = sqlitePath;
         this.executor = executor;
         this.requestContext = requestContext == null ? "" : requestContext;
         this.objectMapper = objectMapper;
+        this.questionId = questionId;
+        this.dbId = dbId;
         this.columnDescriptions = BirdDatabaseDescriptionLoader.load(sqlitePath);
         this.textColumnNames = new HashSet<>();
         this.integerColumnNames = new HashSet<>();
@@ -97,29 +103,44 @@ public class BirdVerifySqlTool {
     }
 
     @Tool(name = "verifySql",
-            description = "Execute one SQLite SELECT/WITH statement exactly as written, then return its complete "
+            description = "Execute one SQLite SELECT/WITH statement exactly as written, then return its "
                     + "result and structured semantic diagnostics. Pass requestedColumns=[] to probe real values, "
                     + "join shape, or an empty result. Pass the non-empty exact output field list in SELECT order "
-                    + "to verify a final answer. The tool never rewrites SQL or injects LIMIT, permissions, "
-                    + "read-only transformation, timeout, formatting, or row truncation.")
+                    + "to verify a final answer. SQL is never rewritten or given a LIMIT. The result contains "
+                    + "the full row count and at most 100 preview rows; rowsTruncated indicates more rows exist.")
     public String verifySql(
             @ToolParam(description = "SQLite SELECT/WITH statement to execute exactly as written")
             String sql,
             @ToolParam(description = "Empty for a probe; otherwise exact requested output fields in SELECT order")
             List<String> requestedColumns) {
+        long started = System.currentTimeMillis();
+        log.info("[bird-eval] verifySql started | questionId={} dbId={} sqlChars={} finalCheck={}",
+                questionId, dbId, sql == null ? 0 : sql.length(),
+                requestedColumns != null && !requestedColumns.isEmpty());
         try {
-            return objectMapper.writeValueAsString(verify(sql, requestedColumns));
+            VerificationResult result = verify(sql, requestedColumns);
+            String json = objectMapper.writeValueAsString(result);
+            log.info("[bird-eval] verifySql completed | questionId={} dbId={} passed={} rows={} durationMs={}",
+                    questionId, dbId, result.passed(), result.execution().rowCount(),
+                    System.currentTimeMillis() - started);
+            return json;
         } catch (JsonProcessingException e) {
+            log.warn("[bird-eval] verifySql serialization failed | questionId={} dbId={} durationMs={}",
+                    questionId, dbId, System.currentTimeMillis() - started, e);
             return "{\"passed\":false,\"errors\":[{\"rule\":\"RESULT_SERIALIZATION\","
                     + "\"message\":\"Failed to serialize the verification result.\","
                     + "\"fix\":\"Simplify output aliases or expressions, then call verifySql again.\"}]}";
+        } catch (RuntimeException e) {
+            log.warn("[bird-eval] verifySql failed | questionId={} dbId={} durationMs={}",
+                    questionId, dbId, System.currentTimeMillis() - started, e);
+            throw e;
         }
     }
 
     private VerificationResult verify(String sql, List<String> requestedColumns) {
         if (sql == null || sql.isBlank()) {
             ExecutionResult execution = new ExecutionResult(
-                    false, "The SQL statement is blank.", List.of(), List.of(), 0, 0);
+                    false, "The SQL statement is blank.", List.of(), List.of(), 0, 0, false);
             return new VerificationResult(false, execution, List.of(new ValidationError(
                     "BLANK_SQL", "The SQL statement is blank.",
                     "Write one SQLite SELECT/WITH statement.")));

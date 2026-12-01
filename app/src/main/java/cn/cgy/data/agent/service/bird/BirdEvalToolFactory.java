@@ -23,14 +23,16 @@ public class BirdEvalToolFactory {
         this.objectMapper = objectMapper;
     }
 
-    public BirdToolBundle create(String sqlitePath, String reviewContext) {
+    public BirdToolBundle create(String sqlitePath, String reviewContext,
+                                 String questionId, String dbId) {
         SqliteSchemaProvider schemaProvider = new SqliteSchemaProvider(sqlitePath);
         SqliteQueryExecutor executor = new SqliteQueryExecutor(sqlitePath);
 
         return new BirdToolBundle(
                 new ListTablesTool(schemaProvider),
                 new DescribeTablesTool(schemaProvider),
-                new BirdVerifySqlTool(sqlitePath, executor, reviewContext, objectMapper)
+                new BirdVerifySqlTool(sqlitePath, executor, reviewContext, objectMapper,
+                        questionId, dbId)
         );
     }
 

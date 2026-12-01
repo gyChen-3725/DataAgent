@@ -37,9 +37,23 @@ public final class SystemPrompt {
      * 拼装系统提示词：BASE_PROMPT + 运行时用户上下文。userContext 为空时仅返回 BASE_PROMPT。
      */
     public static String build(String userContext) {
-        if (userContext == null || userContext.isBlank()) {
-            return BASE_PROMPT;
+        return build(userContext, false);
+    }
+
+    public static String build(String userContext, boolean sqlWorkflowEnabled) {
+        String prompt = BASE_PROMPT;
+        if (sqlWorkflowEnabled) {
+            prompt = prompt.replace("数据查询先查看真实表结构和术语口径，再校验 SQL；只执行通过权限与安全校验的只读查询。",
+                    "数据查询用 queryBusinessData 提交完整需求，由工作流负责生成、校验和执行 SQL。")
+                    + """
+
+                    ## 共享 SQL 工作流
+                    data_query 提供 queryBusinessData。技能中手写和执行 SQL 的步骤由该工具代办，
+                    业务口径、时间、粒度、过滤条件和输出列仍应写入查询需求。
+                    下游计算和图表使用已返回的数据。预览截断时按任务需要查询聚合结果。
+                    查询失败时说明失败，或在用户补充需求后再发起查询。
+                    """;
         }
-        return BASE_PROMPT + userContext;
+        return userContext == null || userContext.isBlank() ? prompt : prompt + userContext;
     }
 }

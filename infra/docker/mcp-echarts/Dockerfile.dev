@@ -1,0 +1,12 @@
+# 本地开发用 mcp-echarts 镜像：复用本机已有的 node:24-alpine，
+# 不走生产 Dockerfile 的 node:22-bookworm-slim，避免额外拉取基础镜像。
+FROM node:24-alpine
+
+ARG NPM_REGISTRY=https://registry.npmmirror.com
+
+RUN npm install --global --omit=dev --registry="${NPM_REGISTRY}" mcp-echarts@0.7.1 \
+    && npm cache clean --force
+
+EXPOSE 3033
+
+CMD ["mcp-echarts", "-t", "streamable", "-p", "3033"]
