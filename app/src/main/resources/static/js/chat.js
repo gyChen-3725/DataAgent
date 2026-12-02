@@ -29,7 +29,7 @@ const DA_STREAM_EVENTS = {
 const TODO_TOOL_MAP = [
     { keys: ['探查', 'schema', '表结构', '列名', '字段'], tools: ['exploreSchema', 'describeTables', 'listTables'] },
     { keys: ['口径', '术语', '活跃', 'VIP', '大额', '指标'], tools: ['lookupGlossary'] },
-    { keys: ['图', '可视化', '趋势', '柱状', '折线', '饼', '出图', '画'], tools: ['generate_chart', 'generateChart', 'renderBusinessTrend'] },
+    { keys: ['图', '可视化', '趋势', '柱状', '折线', '饼', '出图', '画'], tools: ['generate_chart', 'generateChart', 'generate_echarts', 'renderBusinessTrend'] },
     { keys: ['计算', '环比', '贡献度', '归因'], tools: ['calculate'] },
     { keys: ['校验', '验证', '检查'], tools: ['validateSql'] },
     { keys: ['SQL', '查询', '执行', '统计'], tools: ['executeSql'] },
@@ -185,13 +185,38 @@ createApp({
 
         const previewImage = (url) => { previewUrl.value = url; };
 
+        const chartUrlForPage = (value) => {
+            if (!DA.APP_BASE || typeof value !== 'string' || !/^https?:\/\//i.test(value)) return value;
+            try {
+                const url = new URL(value);
+                if (url.username || url.password) return value;
+                const bucket = '/data-agent-charts/';
+                const sameHost = url.hostname === window.location.hostname;
+                const minioHost = sameHost || ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+                if (minioHost && url.port === '19000' && url.pathname.startsWith(bucket)) {
+                    return `${DA.BACKEND_URL}/charts${url.pathname}${url.search}${url.hash}`;
+                }
+                if (sameHost && url.pathname.startsWith(`${DA.APP_BASE}/charts${bucket}`)) {
+                    return `${window.location.origin}${url.pathname}${url.search}${url.hash}`;
+                }
+            } catch (e) {}
+            return value;
+        };
+
         // ==================== Markdown ====================
         const setupMarkdown = () => {
             if (typeof DOMPurify !== 'undefined' && !DOMPurify.__daLinkHookAdded) {
                 DOMPurify.addHook('afterSanitizeAttributes', (node) => {
-                    if (node && node.nodeName === 'A') {
+                    if (!node) return;
+                    if (node.nodeName === 'A') {
                         node.setAttribute('target', '_blank');
                         node.setAttribute('rel', 'noopener noreferrer nofollow');
+                    }
+                    if (node.nodeName === 'IMG' && node.hasAttribute('src')) {
+                        // Streamed Markdown can contain the original MinIO address after text chunks are joined.
+                        const source = node.getAttribute('src');
+                        const url = chartUrlForPage(source);
+                        if (url !== source) node.setAttribute('src', url);
                     }
                 });
                 DOMPurify.__daLinkHookAdded = true;
@@ -252,26 +277,31 @@ createApp({
             return argStr;
         };
 
-        // 解析 generate_chart 返回文本里的图片 URL
+        // Support structured business receipts and the text blocks returned by chart MCP tools.
         const parseChartUrl = (text) => {
             if (!text) return null;
             const payload = typeof text === 'string' ? safeJsonParse(text, null) : text;
             if (typeof payload?.chartUrl === 'string' && /^https?:\/\//i.test(payload.chartUrl)) {
-                return { url: payload.chartUrl, title: '图表' };
+                return { url: chartUrlForPage(payload.chartUrl), title: '图表' };
             }
-            if (typeof text !== 'string') return null;
-            const urlMatch = text.match(/https?:\/\/[^\s)'"]+\.(?:png|jpg|jpeg|gif|webp)/i);
-            if (urlMatch) {
-                const titleMatch = text.match(/title\s*[:：]\s*([^\n]+)/i);
-                return { url: urlMatch[0], title: titleMatch ? titleMatch[1].trim() : '图表' };
+            const content = Array.isArray(payload)
+                ? payload.map(block => typeof block?.text === 'string' ? block.text : '').join('\n')
+                : text;
+            if (typeof content !== 'string') return null;
+            const links = content.match(/https?:\/\/[^\s)'"><]+/gi) || [];
+            const imageUrl = links.find(url => /\.(?:png|jpg|jpeg|gif|webp|svg)$/i.test(url.split(/[?#]/, 1)[0]));
+            if (imageUrl) {
+                const titleMatch = content.match(/title\s*[:：]\s*([^\n]+)/i);
+                return { url: chartUrlForPage(imageUrl), title: titleMatch ? titleMatch[1].trim() : '图表' };
             }
-            const md = text.match(/!\[([^\]]*)\]\(([^)]+)\)/);
-            if (md) return { url: md[2], title: md[1] || '图表' };
+            const md = content.match(/!\[([^\]]*)\]\(([^)]+)\)/);
+            if (md) return { url: chartUrlForPage(md[2]), title: md[1] || '图表' };
             return null;
         };
 
-        const isChartTool = (name) => ['generate_chart', 'generatechart', 'renderbusinesstrend']
-            .includes((name || '').toLowerCase());
+        const isChartTool = (name) =>
+            /(?:^|[_-])(?:generatechart|generate_chart|generate_echarts|generate_[a-z0-9_]+_chart|renderbusinesstrend)$/i
+                .test(name || '');
 
         // 基于已完成的 tool 推断 todo 状态
         const inferTodoStatus = (todo, completedTools) => {
@@ -335,7 +365,7 @@ createApp({
                 case 'chart_image': {
                     const obj = typeof payload === 'string' ? safeJsonParse(payload, {}) : (payload || {});
                     if (obj.url) {
-                        aiMsg.charts.push({ url: obj.url, title: obj.title || '图表', type: obj.type || '' });
+                        aiMsg.charts.push({ url: chartUrlForPage(obj.url), title: obj.title || '图表', type: obj.type || '' });
                     }
                     break;
                 }
