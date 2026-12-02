@@ -53,6 +53,11 @@ public record Mschema(
             String table,
             String column,
             String refTable,
-            String refColumn) {
+            String refColumn,
+            String constraint,
+            int position) {
+        public FkDef(String table, String column, String refTable, String refColumn) {
+            this(table, column, refTable, refColumn, null, 0);
+        }
     }
 }

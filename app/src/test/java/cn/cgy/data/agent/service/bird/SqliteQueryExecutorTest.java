@@ -9,6 +9,7 @@ import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.Statement;
+import java.time.Duration;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -49,5 +50,23 @@ class SqliteQueryExecutorTest {
                 java.util.List.of()));
         assertTrue(observation.path("passed").asBoolean());
         assertTrue(observation.path("execution").path("rowsTruncated").asBoolean());
+    }
+
+    @Test
+    void interruptsSqliteWithinTheAttemptBudget() throws Exception {
+        Path database = tempDir.resolve("timeout.sqlite");
+        try (var connection = DriverManager.getConnection("jdbc:sqlite:" + database);
+             var statement = connection.createStatement()) {
+            statement.execute("CREATE TABLE sample(id INTEGER)");
+        }
+        var executor = new SqliteQueryExecutor(database.toString());
+        var expired = executor.execute("""
+                WITH RECURSIVE numbers(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM numbers WHERE n < 1000000000)
+                SELECT sum(n) FROM numbers
+                """, Duration.ofMillis(30));
+        assertFalse(expired.ok());
+        assertEquals("SQLITE_TIMEOUT", expired.error());
+        assertTrue(expired.durationMs() < 1_500);
+        assertTrue(executor.execute("SELECT 1").ok());
     }
 }

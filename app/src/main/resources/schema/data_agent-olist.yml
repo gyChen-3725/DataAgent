@@ -35,7 +35,19 @@ tables:
     columns:
       order_id:                       {type: varchar(32), comment: 订单ID, key: PRI, nullable: false}
       customer_id:                    {type: varchar(32), comment: 订单级客户ID（关联 olist_customers.customer_id）, nullable: false}
-      order_status:                   {type: varchar(16), comment: 状态：delivered/shipped/canceled/unavailable/invoiced/processing/created/approved, nullable: false}
+      order_status:
+        type: varchar(16)
+        comment: 状态：delivered/shipped/canceled/unavailable/invoiced/processing/created/approved
+        nullable: false
+        valueAliases:
+          delivered: [已妥投, 已送达]
+          shipped: [已发货]
+          canceled: [取消, 已取消]
+          unavailable: [不可用]
+          invoiced: [已开票]
+          processing: [处理中]
+          created: [已创建]
+          approved: [已批准]
       order_purchase_timestamp:       {type: datetime,    comment: 下单时间（时间序列分析的主时间列）, nullable: false}
       order_approved_at:              {type: datetime,    comment: 支付审批时间（160 个空值）}
       order_delivered_carrier_date:   {type: datetime,    comment: 交给承运商时间（1783 个空值）}
@@ -68,7 +80,16 @@ tables:
     columns:
       order_id:             {type: varchar(32),  comment: 订单ID（关联 olist_orders.order_id）, nullable: false}
       payment_sequential:   {type: int,          comment: 支付序号（一单多行）, key: PRI, nullable: false}
-      payment_type:         {type: varchar(20),  comment: 支付方式：credit_card/boleto/voucher/debit_card/not_defined, nullable: false}
+      payment_type:
+        type: varchar(20)
+        comment: 支付方式：credit_card/boleto/voucher/debit_card/not_defined
+        nullable: false
+        valueAliases:
+          credit_card: [信用卡]
+          boleto: [银行票据]
+          voucher: [代金券, 优惠券]
+          debit_card: [借记卡]
+          not_defined: [未定义]
       payment_installments: {type: int,          comment: 分期数（1~24）, nullable: false}
       payment_value:        {type: "decimal(10,2)", comment: 本笔支付金额, nullable: false}
       dept_id:              {type: bigint,       comment: 数据权限：继承订单所属大区（系统注入，不要手写）, nullable: false}

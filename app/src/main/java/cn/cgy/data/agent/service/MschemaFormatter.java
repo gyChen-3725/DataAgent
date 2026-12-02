@@ -7,9 +7,12 @@ import cn.cgy.data.agent.domain.entities.Mschema.TableDef;
 
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.Comparator;
+import java.util.stream.Collectors;
 
 /**
  * Mschema → M-Schema 文本格式转换器。
@@ -126,19 +129,23 @@ public final class MschemaFormatter {
         if (fks.isEmpty()) {
             return;
         }
-        boolean hasRelevant = false;
-        StringBuilder fkBlock = new StringBuilder();
-        fkBlock.append("【Foreign keys】\n");
+        Map<List<String>, List<FkDef>> grouped = new LinkedHashMap<>();
         for (FkDef fk : fks) {
             if (outputTables.contains(fk.table()) && outputTables.contains(fk.refTable())) {
-                fkBlock.append(fk.table()).append(".").append(fk.column())
-                        .append(" = ").append(fk.refTable()).append(".").append(fk.refColumn())
-                        .append("\n");
-                hasRelevant = true;
+                List<String> key = fk.constraint() == null
+                        ? List.of(fk.table(), fk.refTable(), fk.column(), fk.refColumn())
+                        : List.of(fk.table(), fk.refTable(), fk.constraint());
+                grouped.computeIfAbsent(key, ignored -> new ArrayList<>()).add(fk);
             }
         }
-        if (hasRelevant) {
-            sb.append(fkBlock);
+        if (!grouped.isEmpty()) {
+            sb.append("【Foreign keys】\n");
+            for (List<FkDef> relation : grouped.values()) {
+                String join = relation.stream().sorted(Comparator.comparingInt(FkDef::position))
+                        .map(fk -> fk.table() + "." + fk.column() + " = " + fk.refTable() + "." + fk.refColumn())
+                        .collect(Collectors.joining(" AND "));
+                sb.append(join).append('\n');
+            }
         }
     }
 

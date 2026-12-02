@@ -59,9 +59,13 @@ public class MschemaCacheService {
         try {
             List<String> excludeTables = parseExcludeTables();
             Mschema schema = introspector.readSchema(null, null, excludeTables);
+            if (schema.tables().isEmpty()) {
+                log.warn("[DataAgent] MSchema 刷新未发现表，保留现有快照");
+                return;
+            }
+            this.fallback = schema;
             String json = objectMapper.writeValueAsString(schema);
             redis.opsForValue().set(REDIS_KEY, json, 7, TimeUnit.DAYS);
-            this.fallback = schema;
             log.info("[DataAgent] MSchema 刷新成功：{} 表 (排除: {}), 已缓存至 Redis",
                     schema.tables().size(),
                     excludeTables.isEmpty() ? "无" : String.join(",", excludeTables));

@@ -14,6 +14,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from datetime import datetime
@@ -70,6 +71,8 @@ def parse_args() -> argparse.Namespace:
                         help="精确模型名称或版本；正式评测必须填写")
     parser.add_argument("--db-filter", default="",
                         help="只测一个 db_id，便于烟雾测试")
+    parser.add_argument("--question-ids-file",
+                        help="UTF-8 题号文件，每行一个题号；用于固定子集")
     parser.add_argument("--no-evidence", action="store_true",
                         help="不向 Agent 提供官方 evidence；默认提供")
     parser.add_argument("--check-data", action="store_true",
@@ -85,7 +88,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--retry", type=int, default=0,
                         help="连接失败的 HTTP retry 次数；超时和服务端错误不重试")
     parser.add_argument("--generation-retries", type=int, default=0,
-                        help="agent 返回 blank SQL 后完整重跑次数；属于 agent 预算，默认 0")
+                        help="旧接口返回 blank SQL 后完整重跑次数；共享工作流沿用服务端预算，默认 0")
     parser.add_argument("--sql-timeout", type=float, default=30.0,
                         help="SQL execution timeout；默认与官方 EX evaluator 一致为 30 秒")
     parser.add_argument("--rerun-failed", action="store_true",
@@ -214,12 +217,23 @@ def default_output_path() -> Path:
 
 
 def build_manifest(args: argparse.Namespace, dataset_file: Path, db_root: Path,
-                   dataset_count: int, output_path: Path) -> dict[str, Any]:
+                   selected: list[dict[str, Any]], output_path: Path) -> dict[str, Any]:
     project_root = SCRIPT_DIR.parent
     java_root = project_root / "app/src/main/java/cn/cgy/data/agent"
     agent_sources = [
         java_root / "prompt/BirdEvalPrompts.java",
         java_root / "service/AgentScopeToolAdapter.java",
+        java_root / "service/SqlWorkflow.java",
+        java_root / "service/SqlChecks.java",
+        java_root / "service/SqlGrainCheck.java",
+        java_root / "service/SqlCatalog.java",
+        java_root / "service/SchemaLinker.java",
+        java_root / "service/SqlSchemaRenderer.java",
+        java_root / "service/MschemaFormatter.java",
+        java_root / "domain/entities/Mschema.java",
+        java_root / "domain/dto/BirdEvalResponse.java",
+        java_root / "domain/dto/SqlDiagnostic.java",
+        java_root / "domain/dto/SqlWorkflowTrace.java",
         java_root / "tools/ListTablesTool.java",
         java_root / "tools/DescribeTablesTool.java",
         *sorted((java_root / "service/bird").rglob("*.java")),
@@ -233,7 +247,8 @@ def build_manifest(args: argparse.Namespace, dataset_file: Path, db_root: Path,
         "db_filter": args.db_filter,
         "dataset_file": str(dataset_file),
         "dataset_sha256": sha256_file(dataset_file),
-        "dataset_count": dataset_count,
+        "dataset_count": len(selected),
+        "question_ids": [row["question_id"] for row in selected] if args.question_ids_file else None,
         "db_root": str(db_root),
         "base_url": args.base_url,
         "endpoint": args.endpoint,
@@ -258,7 +273,7 @@ def prepare_manifest(args: argparse.Namespace, manifest: dict[str, Any],
     manifest_path = output_path.parent / "manifest.json"
     comparable = (
         "manifest_version", "model_label", "suite", "db_filter", "oracle_evidence",
-        "dataset_sha256", "dataset_count",
+        "dataset_sha256", "dataset_count", "question_ids",
         "db_root", "base_url", "endpoint", "max_questions", "generation_retries",
         "concurrency", "http_retries", "http_timeout_seconds", "sql_timeout_seconds",
         "agent_source_sha256", "git_commit", "dialect",
@@ -329,7 +344,7 @@ def question_sort_key(question_id: str) -> tuple[int, int] | tuple[int, str]:
 
 def append_prediction(output_path: Path, question_id: str, db_id: str,
                       sql: str, error: str = "", duration_ms: int = 0,
-                      generation_attempts: int = 1) -> None:
+                      generation_attempts: int = 1, workflow_trace: dict[str, Any] | None = None) -> None:
     record: dict[str, Any] = {
         "question_id": question_id,
         "db_id": db_id,
@@ -339,6 +354,8 @@ def append_prediction(output_path: Path, question_id: str, db_id: str,
     }
     if error:
         record["error"] = error
+    if workflow_trace is not None:
+        record["workflow_trace"] = workflow_trace
 
     with WRITE_LOCK:
         with output_path.open("a", encoding="utf-8") as file:
@@ -406,6 +423,7 @@ def process_question(row: dict[str, Any], args: argparse.Namespace,
 
     last_error = ""
     last_duration_ms = 0
+    workflow_trace = None
     for attempt in range(args.generation_retries + 1):
         try:
             response = call_eval(args, payload)
@@ -415,25 +433,28 @@ def process_question(row: dict[str, Any], args: argparse.Namespace,
             return question_id, False, duration_ms
 
         sql = str(response.get("sql") or "").strip()
+        trace = response.get("workflowTrace")
+        workflow_trace = trace if isinstance(trace, dict) else None
         success = bool(response.get("success"))
         last_error = "" if success else str(response.get("error") or "")
         last_duration_ms = int(response.get("durationMs") or 0)
         if success and sql:
-            append_prediction(output_path, question_id, db_id, sql, "", last_duration_ms, attempt + 1)
+            append_prediction(output_path, question_id, db_id, sql, "", last_duration_ms, attempt + 1,
+                              workflow_trace)
             return question_id, True, last_duration_ms
         if not sql and not last_error:
             last_error = "agent returned blank SQL"
         elif not success and not last_error:
             last_error = "agent reported failure"
 
-        if "blank SQL" in last_error and attempt < args.generation_retries:
+        if workflow_trace is None and "blank SQL" in last_error and attempt < args.generation_retries:
             time.sleep(1)
             continue
         break
 
     duration_ms = int((time.monotonic() - started) * 1000)
     append_prediction(output_path, question_id, db_id, "", last_error, duration_ms,
-                      args.generation_retries + 1)
+                      attempt + 1, workflow_trace)
     return question_id, False, last_duration_ms or duration_ms
 
 
@@ -487,6 +508,25 @@ def evaluate_predictions(args: argparse.Namespace, dataset: list[dict[str, Any]]
         predicted = execute_sql(database_path, predicted_sql, args.sql_timeout)
         gold = execute_sql(database_path, gold_sql, args.sql_timeout)
         correct = predicted.ok and gold.ok and predicted.rows == gold.rows
+        trace = prediction.get("workflow_trace") if prediction else None
+        first_correct = None
+        pool_correct = None
+        if trace is not None and gold.ok:
+            first_correct = False
+            attempts = trace.get("attempts") or []
+            if attempts and attempts[0].get("resultRows") is not None:
+                first_sql = str(attempts[0].get("sql") or "").strip()
+                first = predicted if first_sql == predicted_sql else execute_sql(
+                    database_path, first_sql, args.sql_timeout)
+                first_correct = first.ok and first.rows == gold.rows
+            if trace.get("secondCandidateEnabled"):
+                pool_correct = first_correct or correct
+                if not pool_correct:
+                    for attempt in attempts:
+                        if attempt.get("phase") != "ALTERNATE" or attempt.get("resultRows") is None:
+                            continue
+                        alternative = execute_sql(database_path, str(attempt.get("sql") or ""), args.sql_timeout)
+                        pool_correct = alternative.ok and alternative.rows == gold.rows
         cases.append({
             "question_id": question_id,
             "db_id": db_id,
@@ -499,8 +539,57 @@ def evaluate_predictions(args: argparse.Namespace, dataset: list[dict[str, Any]]
             "predicted": predicted,
             "gold": gold,
             "correct": correct,
+            "workflow_trace": trace,
+            "first_correct": first_correct,
+            "candidate_pool_correct": pool_correct,
         })
     return cases
+
+
+def workflow_summary(cases: list[dict[str, Any]]) -> dict[str, Any] | None:
+    traces = [case["workflow_trace"] for case in cases if case.get("workflow_trace") is not None]
+    if not traces:
+        return None
+    comparable = [case for case in cases if case.get("first_correct") is not None]
+    summary = {
+        "traced_questions": len(traces),
+        "scored_questions": len(comparable),
+        "first_correct": sum(case["first_correct"] for case in comparable),
+        "final_correct": sum(case["correct"] for case in comparable),
+        "wrong_to_right": sum(not case["first_correct"] and case["correct"] for case in comparable),
+        "right_to_wrong": sum(case["first_correct"] and not case["correct"] for case in comparable),
+        "model_calls": sum(int(trace.get("modelCalls") or 0) for trace in traces),
+        "repair_calls": sum(
+            sum(attempt.get("phase") == "REPAIR" for attempt in trace.get("attempts", []))
+            if any("phase" in attempt for attempt in trace.get("attempts", []))
+            else max(0, int(trace.get("modelCalls") or 0) - 1) for trace in traces
+        ),
+        "input_tokens": sum(int(trace.get("inputTokens") or 0) for trace in traces),
+        "output_tokens": sum(int(trace.get("outputTokens") or 0) for trace in traces),
+        "stop_reasons": dict(Counter(trace.get("stopReason") or "UNKNOWN" for trace in traces)),
+        "diagnostics": dict(Counter(diagnostic["rule"] for trace in traces
+                                    for attempt in trace.get("attempts", [])
+                                    for diagnostic in attempt.get("diagnostics", []))),
+    }
+    enabled = [case for case in comparable if case["workflow_trace"].get("secondCandidateEnabled")]
+    if enabled:
+        considered = [case for case in enabled if case["workflow_trace"].get("selection")]
+        phases = Counter(attempt.get("phase") for case in enabled for attempt in case["workflow_trace"].get("attempts", []))
+        gains = sum(not case["first_correct"] and case["correct"] for case in considered)
+        losses = sum(case["first_correct"] and not case["correct"] for case in considered)
+        net = gains - losses
+        summary["candidate_selection"] = {
+            "enabled_questions": len(enabled), "triggered_questions": len(considered),
+            "first_correct": sum(case["first_correct"] for case in enabled),
+            "pool_correct": sum(bool(case.get("candidate_pool_correct")) for case in enabled),
+            "final_correct": sum(case["correct"] for case in enabled),
+            "selected_alternate": sum(case["workflow_trace"]["selection"]["selectedAttempt"] == 2 for case in considered),
+            "alternate_calls": phases["ALTERNATE"], "comparison_calls": phases["COMPARISON"],
+            "wrong_to_right": gains, "right_to_wrong": losses,
+            "extra_calls_per_net_correct": round((phases["ALTERNATE"] + phases["COMPARISON"]) / net, 2)
+            if net > 0 else None,
+        }
+    return summary
 
 
 def score_summary(cases: list[dict[str, Any]]) -> dict[str, dict[str, float | int]]:
@@ -560,6 +649,7 @@ def write_official_gold(cases: list[dict[str, Any]], output_path: Path) -> Path:
 def write_report(args: argparse.Namespace, cases: list[dict[str, Any]],
                  output_path: Path) -> Path:
     summary = score_summary(cases)
+    workflow = workflow_summary(cases)
     predictions = load_predictions(output_path)
     report_path = output_path.with_suffix(".report.md")
     failed = [case for case in cases if case["generation_error"]]
@@ -617,6 +707,7 @@ def write_report(args: argparse.Namespace, cases: list[dict[str, Any]],
         "by_difficulty": summary,
         "by_database": by_database,
         "generation_failures": len(failed),
+        **({"workflow": workflow} if workflow is not None else {}),
     }, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
     lines.extend([
@@ -630,6 +721,32 @@ def write_report(args: argparse.Namespace, cases: list[dict[str, Any]],
     ])
     if duration_ms:
         lines.append(f"- 生成 SQL 累计耗时：{format_duration(duration_ms)}（并发执行，非墙钟时间）")
+
+    if workflow is not None:
+        lines.extend([
+            "", "## SQL 工作流", "",
+            f"- 追踪记录：{workflow['traced_questions']} 题，明细见 `{output_path.name}`。",
+            f"- 初稿与最终结果：{workflow['first_correct']} → {workflow['final_correct']} 题正确"
+            f"（可比较 {workflow['scored_questions']} 题）。",
+            f"- 错转对 {workflow['wrong_to_right']}，对转错 {workflow['right_to_wrong']}。",
+            f"- 模型调用 {workflow['model_calls']} 次，修复调用 {workflow['repair_calls']} 次。",
+            f"- 输入 {workflow['input_tokens']:,} tokens，输出 {workflow['output_tokens']:,} tokens。",
+        ])
+        selection = workflow.get("candidate_selection")
+        if selection is not None:
+            lines.extend([
+                f"- 第二候选触发 {selection['triggered_questions']}/{selection['enabled_questions']} 题，"
+                f"新增生成 {selection['alternate_calls']} 次，分歧比较 {selection['comparison_calls']} 次。",
+                f"- 首稿 / 候选池 / 最终正确题数：{selection['first_correct']} / "
+                f"{selection['pool_correct']} / {selection['final_correct']}。"
+                f"触发题错转对 {selection['wrong_to_right']}，对转错 {selection['right_to_wrong']}。",
+            ])
+            if selection["extra_calls_per_net_correct"] is not None:
+                lines.append(f"- 每净增一道正确题的额外调用：{selection['extra_calls_per_net_correct']} 次。")
+        for label, key in (("停止原因", "stop_reasons"), ("诊断规则", "diagnostics")):
+            counts = ", ".join(f"`{name}` × {count}" for name, count in sorted(workflow[key].items()))
+            if counts:
+                lines.append(f"- {label}：{counts}")
 
     lines.extend(["", "## 生成失败", ""])
     if failed:
@@ -673,11 +790,41 @@ def write_report(args: argparse.Namespace, cases: list[dict[str, Any]],
             lines.append(f"- 标准执行：`{table_text(gold.error)}`")
         else:
             lines.append(f"- 标准执行：成功，{gold.row_count} 行")
+        trace = case.get("workflow_trace")
+        if trace is not None:
+            lines.append(f"- 工作流停止原因：`{table_text(trace.get('stopReason'))}`")
+            for attempt in trace.get("attempts", []):
+                for diagnostic in attempt.get("diagnostics", []):
+                    lines.append(f"- 第 {attempt['number']} 次 · `{table_text(diagnostic['rule'])}` "
+                                 f"{table_text(diagnostic.get('message'))}")
         lines.append("")
 
     report_path.write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8")
     print(f"[eval] report: {report_path}")
     return report_path
+
+
+def select_questions(dataset: list[dict[str, Any]], args: argparse.Namespace) -> list[dict[str, Any]]:
+    if args.question_ids_file:
+        if args.db_filter or args.max_questions:
+            raise SystemExit("--question-ids-file 不能与 --db-filter 或 --max-questions 同用")
+        path = Path(args.question_ids_file)
+        try:
+            lines = path.read_text(encoding="utf-8-sig").splitlines()
+        except OSError as exc:
+            raise SystemExit(f"无法读取题号文件：{path}") from exc
+        ids = [line.strip() for line in lines if line.strip() and not line.lstrip().startswith("#")]
+        wanted = set(ids)
+        if not ids or len(wanted) != len(ids):
+            raise SystemExit("题号文件为空或包含重复题号")
+        unknown = sorted(wanted - {row["question_id"] for row in dataset})
+        if unknown:
+            raise SystemExit("题号文件包含未知题号：" + ", ".join(unknown))
+        return [row for row in dataset if row["question_id"] in wanted]
+    filtered = [row for row in dataset if not args.db_filter or row["db_id"] == args.db_filter]
+    if not filtered:
+        raise SystemExit(f"db-filter 没有匹配题目：{args.db_filter}")
+    return filtered[: args.max_questions] if args.max_questions > 0 else filtered
 
 
 def run(args: argparse.Namespace) -> int:
@@ -692,25 +839,21 @@ def run(args: argparse.Namespace) -> int:
 
     dataset = load_dataset(input_json)
     check_dataset(dataset, db_root, args.suite)
-    filtered = [row for row in dataset if not args.db_filter or row["db_id"] == args.db_filter]
-    if not filtered:
-        raise SystemExit(f"db-filter 没有匹配题目：{args.db_filter}")
-    selected = filtered[: args.max_questions] if args.max_questions > 0 else filtered
+    selected = select_questions(dataset, args)
     if args.check_data:
-        from collections import Counter
         print(f"[check] suite={args.suite} questions={len(dataset)} selected={len(selected)}")
         print(f"[check] dataset={input_json} sha256={sha256_file(input_json)}")
         print(f"[check] db-root={db_root} databases={len({row['db_id'] for row in dataset})}")
         print(f"[check] difficulty={dict(Counter(row['difficulty'] for row in dataset))}")
         return 0
 
-    manifest = build_manifest(args, input_json, db_root, len(selected), output_path)
+    manifest = build_manifest(args, input_json, db_root, selected, output_path)
     if args.evaluate_only:
         manifest_path = output_path.parent / "manifest.json"
         if not output_path.is_file() or not manifest_path.is_file():
             raise SystemExit("--evaluate-only 需要已有 prediction JSONL 和 manifest.json")
         previous = json.loads(manifest_path.read_text(encoding="utf-8"))
-        for field in ("dataset_sha256", "suite", "db_root", "db_filter", "max_questions"):
+        for field in ("dataset_sha256", "suite", "db_root", "db_filter", "max_questions", "question_ids"):
             if previous.get(field) != manifest[field]:
                 raise SystemExit(f"--evaluate-only 与已有运行配置不符：{field}")
         args.model_label = previous.get("model_label", "UNSPECIFIED")

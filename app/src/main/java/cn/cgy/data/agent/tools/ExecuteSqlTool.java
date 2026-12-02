@@ -20,6 +20,8 @@ import org.springframework.stereotype.Component;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.regex.Pattern;
 
 /**
  * SQL 执行工具（只读，业务库）。
@@ -41,6 +43,7 @@ public class ExecuteSqlTool {
      * markdown 表格预览行数上限。
      */
     private static final int PREVIEW_ROWS = 20;
+    private static final Pattern CATALOG_TOKEN = Pattern.compile("[A-Za-z0-9_]{1,64}");
 
     private final SqlSafetyGuard guard;
     private final DataScopeResolver dataScopeResolver;
@@ -96,12 +99,13 @@ public class ExecuteSqlTool {
                     "❌ 内部错误：用户身份未注入，无法执行 SQL。请告知用户稍后重试，若持续出现请重新登录。");
         }
         String finalSql;
+        DataScopeContext appliedScope = null;
         if (!dataPermissionEnabled) {
             finalSql = safeSql;
         } else {
             try {
-                DataScopeContext ctx = dataScopeResolver.resolve(uid);
-                finalSql = dataScopeRewriter.rewrite(safeSql, ctx);
+                appliedScope = dataScopeResolver.resolve(uid);
+                finalSql = dataScopeRewriter.rewrite(safeSql, appliedScope);
             } catch (DataScopeRewriter.RewriteException e) {
                 log.warn("[DataAgent] 数据权限改写失败（已拦截）：{}", e.getMessage());
                 return new Execution(null, true, "❌ 已拦截（数据权限改写失败）。原因：" + e.getMessage()
@@ -138,10 +142,60 @@ public class ExecuteSqlTool {
                     result.durationMs(), truncate(result.error(), 300), truncate(finalSql, 300));
         }
 
-        return new Execution(result, false, result.error());
+        return new Execution(result, false, result.error(), result.success() ? new Access(uid, appliedScope) : null);
     }
 
-    public record Execution(SqlResult result, boolean rejected, String message) { }
+    public boolean canReuse(Access access) {
+        if (access == null || dataPermissionEnabled != (access.scope() != null)) return false;
+        if (!dataPermissionEnabled) return true;
+        try {
+            return access.equals(new Access(access.userId(), dataScopeResolver.resolve(access.userId())));
+        } catch (RuntimeException error) {
+            log.debug("[DataAgent] result scope is unavailable | reason={}", error.getClass().getSimpleName());
+            return false;
+        }
+    }
+
+    public record Execution(SqlResult result, boolean rejected, String message, Access access) {
+        public Execution(SqlResult result, boolean rejected, String message) {
+            this(result, rejected, message, null);
+        }
+    }
+
+    public record Access(Long userId, DataScopeContext scope) {
+        public Access {
+            if (scope != null) {
+                scope = new DataScopeContext(scope.userId(), scope.scope(), scope.deptIdList().stream().distinct().sorted().toList());
+            }
+        }
+    }
+
+    /** The inputs are normalized enum candidates from the reviewed catalog, not question text. */
+    public List<String> probeVisibleValues(String table, String column, List<String> candidates, String userId) {
+        if (!dataPermissionEnabled || candidates.isEmpty() || candidates.size() > 6
+                || !CATALOG_TOKEN.matcher(table).matches() || !CATALOG_TOKEN.matcher(column).matches()
+                || candidates.stream().anyMatch(value -> !CATALOG_TOKEN.matcher(value).matches())) {
+            return List.of();
+        }
+        String values = candidates.stream().map(value -> "'" + value + "'")
+                .collect(java.util.stream.Collectors.joining(", "));
+        String sql = "SELECT DISTINCT `" + column + "` FROM `" + table + "` WHERE `" + column
+                + "` IN (" + values + ") LIMIT 6";
+        try {
+            Execution execution = executeReadOnly(sql, userId);
+            SqlResult result = execution.result();
+            if (result == null || !result.success()) {
+                return List.of();
+            }
+            return result.rows().stream().map(row -> row.get(column)).filter(Objects::nonNull)
+                    .map(Object::toString).filter(value -> candidates.stream().anyMatch(value::equalsIgnoreCase))
+                    .distinct().toList();
+        } catch (RuntimeException e) {
+            log.warn("[DataAgent] scoped value probe unavailable | field={}.{} | reason={}",
+                    table, column, e.getClass().getSimpleName());
+            return List.of();
+        }
+    }
 
     // ── LLM 友好的输出格式化 ──
 

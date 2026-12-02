@@ -1,5 +1,6 @@
 package cn.cgy.data.agent.service.bird;
 
+import cn.cgy.data.agent.service.SqlChecks;
 import cn.cgy.data.agent.service.bird.sqlite.BirdDatabaseDescriptionLoader;
 import cn.cgy.data.agent.service.bird.sqlite.BirdDatabaseDescriptionLoader.ColumnDescription;
 import cn.cgy.data.agent.service.bird.sqlite.SqliteQueryExecutor;
@@ -178,74 +179,10 @@ public class BirdVerifySqlTool {
     private void addProjectionErrors(List<String> requested,
                                      List<String> resultColumns,
                                      List<ValidationError> errors) {
-        if (requested.stream().anyMatch(String::isBlank)) {
-            errors.add(new ValidationError(
-                    "PROJECTION_CONTRACT",
-                    "requestedColumns contains a blank field name.",
-                    "Use exact schema field names or stable output aliases, then call verifySql again."));
-            return;
+        for (var diagnostic : SqlChecks.projection(requested, resultColumns)) {
+            String fix = diagnostic.fix() == null ? "Use distinct, non-blank requested column aliases." : diagnostic.fix();
+            errors.add(new ValidationError(diagnostic.rule(), diagnostic.message(), fix));
         }
-
-        if (resultColumns.size() != requested.size()) {
-            errors.add(new ValidationError(
-                    "PROJECTION_COUNT",
-                    "The SELECT returns " + resultColumns.size() + " column(s), but requestedColumns has "
-                            + requested.size() + ".",
-                    "Change SELECT to output exactly [" + String.join(", ", requested)
-                            + "] in that order."));
-            return;
-        }
-
-        List<Integer> positions = projectionPositions(requested, resultColumns, errors);
-        if (positions.size() != requested.size()) {
-            return;
-        }
-        if (requested.size() > 1 && orderDiffers(positions)) {
-            errors.add(new ValidationError(
-                    "PROJECTION_ORDER",
-                    "The SELECT column order differs from requestedColumns.",
-                    "Reorder SELECT to [" + String.join(", ", requested) + "]."));
-        }
-    }
-
-    private List<Integer> projectionPositions(List<String> requested,
-                                              List<String> resultColumns,
-                                              List<ValidationError> errors) {
-        List<Integer> positions = new ArrayList<>();
-        for (String field : requested) {
-            int position = uniquePosition(normalized(field), resultColumns);
-            if (position < 0) {
-                errors.add(new ValidationError(
-                        "PROJECTION_NAME",
-                        "No unique result column matches requested field " + field + ".",
-                        "Alias that output value as " + field
-                                + ", or correct requestedColumns to the value requested by the question."));
-                continue;
-            }
-            positions.add(position);
-        }
-        return List.copyOf(positions);
-    }
-
-    private boolean orderDiffers(List<Integer> positions) {
-        for (int i = 0; i < positions.size(); i++) {
-            if (positions.get(i) != i) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private int uniquePosition(String requested, List<String> resultColumns) {
-        int found = -1;
-        int matches = 0;
-        for (int i = 0; i < resultColumns.size(); i++) {
-            if (normalized(resultColumns.get(i)).equals(requested)) {
-                found = i;
-                matches++;
-            }
-        }
-        return matches == 1 ? found : -1;
     }
 
     private void addInferredNullError(List<String> requestedColumns,

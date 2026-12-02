@@ -60,6 +60,7 @@ public class AgentScopeChatRuntime {
     private final ValidateSqlTool validateSql;
     private final ExecuteSqlTool executeSql;
     private final SqlWorkflow sqlWorkflow;
+    private final BusinessResultStore businessResults = new BusinessResultStore();
     private final CalculateTool calculate;
     private final AnalyzeFileTool analyzeFile;
     private final TimeTool time;
@@ -78,6 +79,7 @@ public class AgentScopeChatRuntime {
     @Value("${data-agent.sql-workflow.chat-enabled:false}") private boolean sqlWorkflowEnabled;
     @Value("${data-agent.sql-workflow.model-timeout-seconds:90}") private int sqlWorkflowTimeout;
     @Value("${data-agent.sql-workflow.max-repairs:0}") private int sqlWorkflowRepairs;
+    @Value("${data-agent.sql-workflow.second-candidate-enabled:false}") private boolean sqlSecondCandidateEnabled;
 
     private AgentStateStore stateStore;
     private AgentScopePauseTracker pauseTracker;
@@ -238,13 +240,17 @@ public class AgentScopeChatRuntime {
         register(toolkit, false, ToolCallbacks.from(time));
         if (sqlWorkflowEnabled) {
             int repairs = Math.clamp(sqlWorkflowRepairs, 0, 2);
-            var perCallTimeout = Duration.ofSeconds(sqlWorkflowTimeout).dividedBy(repairs + 1L);
-            var generator = SqlWorkflow.modelGenerator(model, 0.0, perCallTimeout);
-            var query = new BusinessSqlWorkflowTool(sqlWorkflow, schema, executeSql, generator, conversationId, repairs);
+            var workflowTimeout = Duration.ofSeconds(sqlWorkflowTimeout);
+            var generator = SqlWorkflow.modelGenerator(model, 0.0, workflowTimeout);
+            var query = new BusinessSqlWorkflowTool(sqlWorkflow, schema, executeSql, generator, conversationId, repairs,
+                    workflowTimeout, sqlSecondCandidateEnabled, businessResults);
+            var analysis = new BusinessResultAnalysisTool(conversationId, businessResults, schema, executeSql, chartClient);
             AgentScopeToolGroups.register(toolkit, mapper, "data_analysis",
-                    "查看表结构和进行确定性计算。", false, ToolCallbacks.from(listTables, describeTables, calculate));
+                    "对已授权的查询结果进行确定性计算。", false, ToolCallbacks.from(calculate));
             AgentScopeToolGroups.register(toolkit, mapper, "data_query",
                     "将完整的业务查询需求交给共享 SQL 工作流。", true, ToolCallbacks.from(query));
+            AgentScopeToolGroups.register(toolkit, mapper, "result_analysis",
+                    "读取已授权查询结果引用，计算趋势摘要或绘制折线图。", true, ToolCallbacks.from(analysis));
         } else {
             AgentScopeToolGroups.register(toolkit, mapper, "data_analysis",
                     "数据查询与分析：先查看表和业务术语，再校验并执行只读 SQL。",

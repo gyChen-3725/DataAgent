@@ -47,7 +47,11 @@ public final class SchemaCatalog {
     /**
      * 字段元信息。nullable 用 Boolean：YAML 可省略，为 null 时默认按可空处理。
      */
-    public record ColumnDesc(String type, String comment, Boolean nullable, String key) {
+    public record ColumnDesc(String type, String comment, Boolean nullable, String key,
+                             Map<String, List<String>> valueAliases) {
+        public Map<String, List<String>> valueAliases() {
+            return valueAliases == null ? Map.of() : valueAliases;
+        }
         public boolean isNullable() {
             return nullable == null || nullable;
         }
@@ -56,7 +60,7 @@ public final class SchemaCatalog {
     /**
      * 外键关系：column → refTable（refColumn）。
      */
-    public record FkDesc(String column, String refTable, String refColumn) {
+    public record FkDesc(String column, String refTable, String refColumn, String constraint, int position) {
     }
 
     /**

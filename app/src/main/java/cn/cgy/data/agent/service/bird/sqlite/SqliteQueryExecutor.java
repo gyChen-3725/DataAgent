@@ -1,6 +1,7 @@
 package cn.cgy.data.agent.service.bird.sqlite;
 
 import lombok.extern.slf4j.Slf4j;
+import org.sqlite.ProgressHandler;
 import org.sqlite.SQLiteConfig;
 
 import java.sql.Connection;
@@ -9,6 +10,7 @@ import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -35,10 +37,26 @@ public class SqliteQueryExecutor {
     }
 
     public ExecutionResult execute(String sql) {
+        return execute(sql, Duration.ofSeconds(QUERY_TIMEOUT_SECONDS));
+    }
+
+    public ExecutionResult execute(String sql, Duration remaining) {
         long start = System.currentTimeMillis();
+        Duration limit = remaining.compareTo(Duration.ofSeconds(QUERY_TIMEOUT_SECONDS)) < 0
+                ? remaining : Duration.ofSeconds(QUERY_TIMEOUT_SECONDS);
+        if (limit.isZero() || limit.isNegative()) {
+            return ExecutionResult.error("SQLITE_TIMEOUT before execution", 0);
+        }
+        long deadline = System.nanoTime() + limit.toNanos();
         try (Connection connection = DriverManager.getConnection(jdbcUrl, sqliteConfig.toProperties());
              Statement statement = connection.createStatement()) {
-            statement.setQueryTimeout(QUERY_TIMEOUT_SECONDS);
+            statement.setQueryTimeout((int) Math.max(1, limit.toSeconds()));
+            ProgressHandler.setHandler(connection, 1_000, new ProgressHandler() {
+                @Override
+                protected int progress() {
+                    return System.nanoTime() - deadline >= 0 ? 1 : 0;
+                }
+            });
             boolean hasResultSet = statement.execute(sql);
             if (!hasResultSet) {
                 return ExecutionResult.error(
@@ -50,9 +68,9 @@ public class SqliteQueryExecutor {
             }
         } catch (Exception e) {
             log.debug("[bird-eval] sqlite execution failed: {}", e.getMessage());
-            return ExecutionResult.error(
-                    e.getClass().getSimpleName() + ": " + e.getMessage(),
-                    System.currentTimeMillis() - start);
+            String error = System.nanoTime() - deadline >= 0 ? "SQLITE_TIMEOUT"
+                    : e.getClass().getSimpleName() + ": " + e.getMessage();
+            return ExecutionResult.error(error, System.currentTimeMillis() - start);
         }
     }
 

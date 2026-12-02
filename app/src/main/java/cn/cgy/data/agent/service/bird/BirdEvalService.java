@@ -5,6 +5,7 @@ import cn.cgy.data.agent.domain.dto.BirdEvalRequest;
 import cn.cgy.data.agent.domain.dto.BirdEvalResponse;
 import cn.cgy.data.agent.prompt.BirdEvalPrompts;
 import cn.cgy.data.agent.service.AgentScopeToolAdapter;
+import cn.cgy.data.agent.service.SqlChecks;
 import cn.cgy.data.agent.service.SqlWorkflow;
 import cn.cgy.data.agent.service.bird.BirdEvalToolFactory.BirdToolBundle;
 import cn.cgy.data.agent.service.bird.sqlite.SqliteQueryExecutor;
@@ -49,6 +50,10 @@ public class BirdEvalService {
     private boolean workflowEnabled;
     @Value("${data-agent.sql-workflow.max-repairs:0}")
     private int workflowRepairs;
+    @Value("${data-agent.sql-workflow.second-candidate-enabled:false}")
+    private boolean secondCandidateEnabled;
+    @Value("${data-agent.sql-workflow.bird-timeout-seconds:110}")
+    private int workflowTimeoutSeconds = 110;
 
     @Value("${spring.ai.deepseek.base-url}")
     private String baseUrl;
@@ -105,31 +110,29 @@ public class BirdEvalService {
     }
 
     private BirdEvalResponse evalWorkflow(BirdEvalRequest req, long start) {
+        Duration timeout = Duration.ofSeconds(workflowTimeoutSeconds);
         var input = new SqlWorkflow.Request("SQLite", text(req.questionId()), req.question(),
-                BirdEvalPrompts.COMMON_INSTRUCTIONS, req.evidence(), workflowRepairs);
+                BirdEvalPrompts.COMMON_INSTRUCTIONS, req.evidence(), workflowRepairs, timeout, List.of(), secondCandidateEnabled);
         var executor = new SqliteQueryExecutor(req.sqlitePath());
-        // The configured model time is shared across attempts. SQLite has its own query timeout.
-        var modelBudget = Duration.ofSeconds(questionTimeoutSeconds);
-        var result = workflow.run(input,
-                () -> new SqlWorkflow.Context(new SqliteSchemaProvider(req.sqlitePath()).schema(), List.of()),
-                SqlWorkflow.modelGenerator(chatModel, temperature, modelBudget.dividedBy(input.maxRepairs() + 1L)),
-                sql -> {
-                    var observation = executor.execute(sql);
-                    String error = observation.error();
-                    String hint = error != null && error.contains("[SQLITE_ERROR]")
-                            && (error.contains("no such column") || error.contains("no such table")
-                                || error.contains("syntax error") || error.contains("ambiguous column name"))
-                            ? error : null;
+        var result = workflow.runTimed(input,
+                () -> SqliteSchemaProvider.catalog(req.sqlitePath()),
+                SqlWorkflow.modelGenerator(chatModel, temperature, input.timeout()),
+                (sql, remaining) -> {
+                    var observation = executor.execute(sql, remaining);
                     return new SqlWorkflow.Execution<>(sql, observation.rowCount(), observation.rowsTruncated(),
-                            observation, observation.ok() ? null : "SQLITE_EXECUTION", hint);
-                });
+                            observation, observation.ok() ? null : "SQLITE_EXECUTION",
+                            observation.ok() ? null : SqlChecks.executionFailure("SQLite", observation.error()),
+                            observation.columns(), secondCandidateEnabled && observation.ok() && !observation.rowsTruncated()
+                            ? observation.rows() : null);
+                }, (column, candidates) -> List.of());
         if (!result.success()) {
-            return fail(text(req.questionId()), text(req.dbId()),
-                    result.errorCode() + " (runId=" + result.runId() + ")", start);
+            String error = result.errorCode() + " (runId=" + result.runId() + ")";
+            log.warn("[bird-eval] workflow failed | questionId={} dbId={} error={}", req.questionId(), req.dbId(), error);
+            return new BirdEvalResponse(false, "", error, System.currentTimeMillis() - start, result.trace());
         }
         log.info("[bird-eval] workflow completed | questionId={} dbId={} runId={}",
                 req.questionId(), req.dbId(), result.runId());
-        return new BirdEvalResponse(true, result.candidateSql(), null, System.currentTimeMillis() - start);
+        return new BirdEvalResponse(true, result.candidateSql(), null, System.currentTimeMillis() - start, result.trace());
     }
 
     public BirdEvalResponse evalBaseline(BirdEvalRequest req) {

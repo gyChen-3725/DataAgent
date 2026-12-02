@@ -29,7 +29,7 @@ const DA_STREAM_EVENTS = {
 const TODO_TOOL_MAP = [
     { keys: ['探查', 'schema', '表结构', '列名', '字段'], tools: ['exploreSchema', 'describeTables', 'listTables'] },
     { keys: ['口径', '术语', '活跃', 'VIP', '大额', '指标'], tools: ['lookupGlossary'] },
-    { keys: ['图', '可视化', '趋势', '柱状', '折线', '饼', '出图', '画'], tools: ['generate_chart', 'generateChart'] },
+    { keys: ['图', '可视化', '趋势', '柱状', '折线', '饼', '出图', '画'], tools: ['generate_chart', 'generateChart', 'renderBusinessTrend'] },
     { keys: ['计算', '环比', '贡献度', '归因'], tools: ['calculate'] },
     { keys: ['校验', '验证', '检查'], tools: ['validateSql'] },
     { keys: ['SQL', '查询', '执行', '统计'], tools: ['executeSql'] },
@@ -255,6 +255,11 @@ createApp({
         // 解析 generate_chart 返回文本里的图片 URL
         const parseChartUrl = (text) => {
             if (!text) return null;
+            const payload = typeof text === 'string' ? safeJsonParse(text, null) : text;
+            if (typeof payload?.chartUrl === 'string' && /^https?:\/\//i.test(payload.chartUrl)) {
+                return { url: payload.chartUrl, title: '图表' };
+            }
+            if (typeof text !== 'string') return null;
             const urlMatch = text.match(/https?:\/\/[^\s)'"]+\.(?:png|jpg|jpeg|gif|webp)/i);
             if (urlMatch) {
                 const titleMatch = text.match(/title\s*[:：]\s*([^\n]+)/i);
@@ -264,6 +269,9 @@ createApp({
             if (md) return { url: md[2], title: md[1] || '图表' };
             return null;
         };
+
+        const isChartTool = (name) => ['generate_chart', 'generatechart', 'renderbusinesstrend']
+            .includes((name || '').toLowerCase());
 
         // 基于已完成的 tool 推断 todo 状态
         const inferTodoStatus = (todo, completedTools) => {
@@ -314,8 +322,7 @@ createApp({
         };
 
         const dispatchToolResult = (toolName, resultText, aiMsg) => {
-            const lname = (toolName || '').toLowerCase();
-            if (lname === 'generate_chart' || lname === 'generatechart') {
+            if (isChartTool(toolName)) {
                 const chart = parseChartUrl(resultText);
                 if (chart) aiMsg.charts.push(chart);
             }
@@ -803,8 +810,7 @@ createApp({
                     const charts = [];
                     for (const it of items) {
                         if (it.type === 'tool' && it.result) {
-                            const lname = (it.toolName || '').toLowerCase();
-                            if (lname === 'generate_chart' || lname === 'generatechart') {
+                            if (isChartTool(it.toolName)) {
                                 const chart = parseChartUrl(it.result);
                                 if (chart) charts.push(chart);
                             }

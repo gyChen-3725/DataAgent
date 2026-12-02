@@ -2,6 +2,7 @@ package cn.cgy.data.agent.service;
 
 import cn.cgy.data.agent.domain.entities.SqlResult;
 import cn.cgy.data.agent.domain.entities.SqlResult.ColumnMeta;
+import com.mysql.cj.exceptions.MysqlErrorNumbers;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -153,6 +154,7 @@ public class ReadOnlyQueryRunner {
          * 语法：SQL 语法错误 → 暴露给 LLM
          */
         SYNTAX,
+        PERMISSION,
         /**
          * 致命：权限/资源等 → 告知 LLM 无法继续
          */
@@ -160,13 +162,23 @@ public class ReadOnlyQueryRunner {
     }
 
     private SqlErrorType classify(SQLException e) {
+        switch (e.getErrorCode()) {
+            case MysqlErrorNumbers.ER_DBACCESS_DENIED_ERROR, MysqlErrorNumbers.ER_ACCESS_DENIED_ERROR,
+                 MysqlErrorNumbers.ER_TABLEACCESS_DENIED_ERROR, MysqlErrorNumbers.ER_COLUMNACCESS_DENIED_ERROR,
+                 MysqlErrorNumbers.ER_SPECIFIC_ACCESS_DENIED_ERROR, MysqlErrorNumbers.ER_PROCACCESS_DENIED_ERROR -> {
+                return SqlErrorType.PERMISSION;
+            }
+            case MysqlErrorNumbers.ER_PARSE_ERROR, MysqlErrorNumbers.ER_SYNTAX_ERROR -> {
+                return SqlErrorType.SYNTAX;
+            }
+        }
         String state = e.getSQLState();
         if (state == null) return SqlErrorType.FATAL;
         if (state.startsWith("08")) return SqlErrorType.TRANSIENT;
         if ("40001".equals(state)) return SqlErrorType.TRANSIENT;
         if ("42S02".equals(state) || "42S22".equals(state)) return SqlErrorType.SCHEMA;
-        if ("42000".equals(state) || "42601".equals(state)) return SqlErrorType.SYNTAX;
-        if (state.startsWith("28")) return SqlErrorType.FATAL;
+        if ("42601".equals(state)) return SqlErrorType.SYNTAX;
+        if (state.startsWith("28")) return SqlErrorType.PERMISSION;
         return SqlErrorType.FATAL;
     }
 
@@ -177,6 +189,7 @@ public class ReadOnlyQueryRunner {
                     + "\n建议：重新调用 describeTables 确认真实的表名和字段名（注意拼写和大小写），再修改 SQL。";
             case SYNTAX -> "SQL 语法错误：" + rawMsg
                     + "\n建议：检查 SQL 语法，确认关键字、括号、引号是否正确。";
+            case PERMISSION -> "数据库拒绝访问：" + rawMsg;
             case FATAL -> "数据库错误（无法重试）：" + rawMsg
                     + "\n可能是权限不足或资源问题，请检查数据库状态。";
             default -> "执行失败：" + rawMsg;

@@ -76,6 +76,8 @@ data-agent:
     chat-enabled: ${SQL_WORKFLOW_CHAT_ENABLED:false}
     bird-enabled: ${SQL_WORKFLOW_BIRD_ENABLED:false}
     max-repairs: ${SQL_WORKFLOW_MAX_REPAIRS:0}
+    second-candidate-enabled: ${SQL_WORKFLOW_SECOND_CANDIDATE_ENABLED:false}
+    bird-timeout-seconds: ${SQL_WORKFLOW_BIRD_TIMEOUT_SECONDS:110}
   schema:
     provider: yml
     file: schema/data_agent-olist.yml

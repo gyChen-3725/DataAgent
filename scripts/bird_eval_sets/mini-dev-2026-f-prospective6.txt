@@ -1,0 +1,9 @@
+# Controls: 16 (valid empty result), 72 (count each printing).
+# Entity grain: 94 (card), 154 (customer), 427 (patient).
+# List grain: 329 (individual items in purchase descriptions).
+16
+72
+94
+154
+329
+427

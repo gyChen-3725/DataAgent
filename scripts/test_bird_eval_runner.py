@@ -18,6 +18,17 @@ SPEC.loader.exec_module(runner)
 
 
 class BirdEvalRunnerTest(unittest.TestCase):
+    def test_fixed_subset_keeps_dataset_order_and_rejects_unknown_ids(self):
+        rows = [{"question_id": "7"}, {"question_id": "12"}, {"question_id": "15"}]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "ids.txt"
+            args = argparse.Namespace(question_ids_file=str(path), db_filter="", max_questions=0)
+            path.write_text("# sample\n15\n7\n", encoding="utf-8")
+            self.assertEqual(["7", "15"], [row["question_id"] for row in runner.select_questions(rows, args)])
+            path.write_text("7\n99\n", encoding="utf-8")
+            with self.assertRaisesRegex(SystemExit, "99"):
+                runner.select_questions(rows, args)
+
 
     def test_loads_json_and_jsonl(self):
         row = {
@@ -157,6 +168,92 @@ class BirdEvalRunnerTest(unittest.TestCase):
             self.assertTrue(success)
             self.assertEqual(2, called.call_count)
             self.assertEqual(2, prediction["generation_attempts"])
+
+    def test_workflow_trace_is_kept_on_failure_and_disables_runner_retries(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            database = runner.sqlite_path(root, "demo")
+            database.parent.mkdir()
+            sqlite3.connect(database).close()
+            output = root / "predictions.jsonl"
+            args = argparse.Namespace(db_root=str(root), no_evidence=False, generation_retries=2)
+            row = {"question_id": "40", "db_id": "demo", "question": "One?", "evidence": ""}
+            trace = {"modelCalls": 1, "stopReason": "REPAIR_LIMIT", "attempts": [
+                {"number": 1, "sql": "SELECT missing", "resultRows": None, "diagnostics": [
+                    {"rule": "SQL_SCHEMA_ERROR", "message": "no such column: missing"},
+                ]},
+            ]}
+            response = {"success": False, "sql": "", "error": "blank SQL", "workflowTrace": trace}
+            with patch.object(runner, "call_eval", return_value=response) as called:
+                _, success, _ = runner.process_question(row, args, output)
+
+            self.assertFalse(success)
+            called.assert_called_once()
+            prediction = runner.load_predictions(output)["40"]
+            self.assertEqual("", prediction["pred"])
+            self.assertEqual(trace, prediction["workflow_trace"])
+            self.assertEqual(1, prediction["generation_attempts"])
+
+    def test_workflow_summary_compares_first_and_final_on_same_traced_questions(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            database = runner.sqlite_path(root, "demo")
+            database.parent.mkdir()
+            sqlite3.connect(database).close()
+            output = root / "predictions.jsonl"
+            args = argparse.Namespace(db_root=str(root), sql_timeout=5)
+            rows = [{"question_id": str(i), "db_id": "demo", "SQL": "SELECT 1"} for i in range(4)]
+            for question_id, first_sql, final_sql, first_rows in (
+                ("0", "SELECT 2", "SELECT 1", 1),
+                ("1", "SELECT 1", "SELECT 2", 1),
+                ("2", "SELECT missing", "SELECT 1", None),
+            ):
+                trace = {"modelCalls": 2, "inputTokens": 12, "outputTokens": 6,
+                         "stopReason": "SUCCEEDED", "attempts": [
+                             {"sql": first_sql, "resultRows": first_rows},
+                             {"sql": final_sql, "resultRows": 1},
+                         ]}
+                runner.append_prediction(output, question_id, "demo", final_sql, workflow_trace=trace)
+            runner.append_prediction(output, "3", "demo", "SELECT 1")
+
+            with patch.object(runner, "execute_sql", wraps=runner.execute_sql) as execute:
+                cases = runner.evaluate_predictions(args, rows, output)
+            self.assertNotIn("SELECT missing", [call.args[1] for call in execute.call_args_list])
+            report = runner.workflow_summary(cases)
+            self.assertEqual(3, report["traced_questions"])
+            self.assertEqual(1, report["first_correct"])
+            self.assertEqual(2, report["final_correct"])
+            self.assertEqual(2, report["wrong_to_right"])
+            self.assertEqual(1, report["right_to_wrong"])
+            self.assertEqual(3, report["repair_calls"])
+            self.assertEqual(36, report["input_tokens"])
+
+    def test_reports_candidate_pool_even_when_the_selector_kept_the_wrong_primary(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            database = runner.sqlite_path(root, "demo")
+            database.parent.mkdir()
+            sqlite3.connect(database).close()
+            output = root / "predictions.jsonl"
+            args = argparse.Namespace(db_root=str(root), sql_timeout=5)
+            row = {"question_id": "0", "db_id": "demo", "SQL": "SELECT 1"}
+            trace = {"modelCalls": 3, "secondCandidateEnabled": True, "stopReason": "SUCCEEDED",
+                     "selection": {"selectedAttempt": 1, "outcome": "INCONCLUSIVE"}, "attempts": [
+                         {"phase": "PRIMARY", "sql": "SELECT 2", "resultRows": 1},
+                         {"phase": "ALTERNATE", "sql": "SELECT 1", "resultRows": 1},
+                         {"phase": "COMPARISON"},
+                     ]}
+            runner.append_prediction(output, "0", "demo", "SELECT 2", workflow_trace=trace)
+
+            workflow = runner.workflow_summary(runner.evaluate_predictions(args, [row], output))
+            selection = workflow["candidate_selection"]
+            self.assertEqual(0, workflow["repair_calls"])
+            self.assertEqual(1, selection["triggered_questions"])
+            self.assertEqual(1, selection["pool_correct"])
+            self.assertEqual(0, selection["final_correct"])
+            self.assertEqual(1, selection["alternate_calls"])
+            self.assertEqual(1, selection["comparison_calls"])
+            self.assertIsNone(selection["extra_calls_per_net_correct"])
 
     def test_http_timeout_is_not_retried_even_when_connect_retries_are_enabled(self):
         args = argparse.Namespace(base_url="http://127.0.0.1:8889",

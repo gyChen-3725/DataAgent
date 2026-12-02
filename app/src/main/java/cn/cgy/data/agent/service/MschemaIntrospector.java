@@ -141,7 +141,8 @@ public class MschemaIntrospector {
                         String refCol = rs.getString("PKCOLUMN_NAME");
                         if (fkCol != null && refTable != null
                                 && !isExcluded(refTable, excludePatterns)) {
-                            fks.add(new FkDef(tableName, fkCol, refTable, refCol));
+                            fks.add(new FkDef(tableName, fkCol, refTable, refCol,
+                                    rs.getString("FK_NAME"), rs.getInt("KEY_SEQ") - 1));
                         }
                     }
                 }
