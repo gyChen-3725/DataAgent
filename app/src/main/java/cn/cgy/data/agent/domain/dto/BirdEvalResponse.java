@@ -1,5 +1,6 @@
 package cn.cgy.data.agent.domain.dto;
 
+import cn.cgy.data.agent.sql.workflow.SqlWorkflowTrace;
 import com.fasterxml.jackson.annotation.JsonInclude;
 
 /**

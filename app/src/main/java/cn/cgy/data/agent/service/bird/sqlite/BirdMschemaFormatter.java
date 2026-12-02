@@ -1,9 +1,9 @@
 package cn.cgy.data.agent.service.bird.sqlite;
 
-import cn.cgy.data.agent.domain.entities.Mschema;
-import cn.cgy.data.agent.domain.entities.Mschema.FieldDef;
-import cn.cgy.data.agent.domain.entities.Mschema.FkDef;
-import cn.cgy.data.agent.domain.entities.Mschema.TableDef;
+import cn.cgy.data.agent.sql.schema.Mschema.FieldDef;
+import cn.cgy.data.agent.sql.schema.Mschema.FkDef;
+import cn.cgy.data.agent.sql.schema.Mschema.TableDef;
+import cn.cgy.data.agent.sql.schema.Mschema;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;

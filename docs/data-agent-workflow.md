@@ -12,7 +12,7 @@
 | --- | --- |
 | 业务聊天由 HarnessAgent 注册表查询、术语、SQL 执行、计算和图表工具 | 保留会话和工具编排能力，将数据库查询委派给共享工作流。已迁移的请求由工作流统一持有 SQL 尝试预算，避免外层 Agent 再生成一遍。见 [业务运行时](../app/src/main/java/cn/cgy/data/agent/service/AgentScopeChatRuntime.java)。 |
 | BIRD 逐题创建 ReActAgent，调用表探查和 SQLite 验证工具 | 逐题入口适配为工作流请求，保留原有预测导出格式、只读数据库和离线 EX 评分。见 [BIRD 服务](../app/src/main/java/cn/cgy/data/agent/service/bird/BirdEvalService.java)。 |
-| 业务侧有人工 YAML 字典、术语表和数据库自省。现有 SchemaProvider 直接返回展示文本 | 从字典和自省对象映射出结构化 Catalog。迁移期间已有表工具可以继续返回文本，新检索链直接消费结构化数据。见 [SchemaProvider](../app/src/main/java/cn/cgy/data/agent/service/SchemaProvider.java) 和 [Olist 字典](../app/src/main/resources/schema/data_agent-olist.yml)。 |
+| 业务侧有人工 YAML 字典、术语表和数据库自省。现有 SchemaProvider 直接返回展示文本 | 从字典和自省对象映射出结构化 Catalog。迁移期间已有表工具可以继续返回文本，新检索链直接消费结构化数据。见 [SchemaProvider](../app/src/main/java/cn/cgy/data/agent/sql/schema/SchemaProvider.java) 和 [Olist 字典](../app/src/main/resources/schema/data_agent-olist.yml)。 |
 | BIRD 已能读取字段描述、外键和文本示例值，验证器有探查与最终检查两种模式 | 保留已有采集和检查能力，将通用的输出列、聚合粒度检查与 SQLite 类型、日期等方言规则分别注册。见 [SQLite 元数据](../app/src/main/java/cn/cgy/data/agent/service/bird/sqlite/SqliteSchemaProvider.java) 和 [SQL 验证器](../app/src/main/java/cn/cgy/data/agent/service/bird/BirdVerifySqlTool.java)。 |
 
 ## 2. 数据库知识如何进入一次分析
@@ -71,7 +71,28 @@ flowchart TD
 | 执行 | 所有探查及候选执行都复用只读校验、数据权限改写、LIMIT、EXPLAIN 预检和脱敏。缓存的值与结果按授权范围及版本隔离 | 原样执行候选的只读 SQLite SQL，限制超时和反馈预览。最终 EX 比较完整结果，评测策略由本地评测入口绑定 |
 | 交付 | 后续节点拿到经权限约束的结果引用、单位、行数和截断标记。仅向用户展示其有权查看的诊断与数据 | 每题交付一条最终 SQL 或明确失败，由 runner 保存预测、生成 manifest 并离线复算 EX |
 
-可跨用户复用的是允许公开的结构和指标定义。依赖数据行的 Top-k、样例值、统计量按可见范围计算或过滤，无法保证范围一致时省略该项并回到授权查询。业务入口复用现有执行边界，避免为检索或检查器新开一条绕过权限的连接。[现有执行链](../app/src/main/java/cn/cgy/data/agent/tools/ExecuteSqlTool.java)
+可跨用户复用的是允许公开的结构和指标定义。依赖数据行的 Top-k、样例值、统计量按可见范围计算或过滤，无法保证范围一致时省略该项并回到授权查询。旧的 `executeSql`、新的 `queryBusinessData` 和枚举值探查统一经过 `BusinessQueryExecutor`，使用同一套只读校验、数据权限改写、预检查和脱敏。[业务执行器](../app/src/main/java/cn/cgy/data/agent/sql/execution/BusinessQueryExecutor.java)
+
+### 代码组织
+
+| 包 | 职责 |
+| --- | --- |
+| `sql.schema` | 目录与指标口径、Schema Linking、M-Schema 上下文渲染 |
+| `sql.workflow` | 共用的 SQL 生成、检查、修复、候选选择与运行轨迹 |
+| `sql.execution` | 业务库的只读查询、数据权限、EXPLAIN、结果脱敏 |
+| `sql.business` | 业务查询、授权结果存储和校验、明细、摘要和图表 |
+| `tools.sql` | Agent 可调用的 SQL 工具名称、参数和会话绑定 |
+| `service.bird` | BIRD 题目适配与 SQLite 执行策略 |
+
+`AgentScopeChatRuntime` 把 `tools.sql` 的工具注册到聊天会话。工具调用 `sql` 中的查询和分析服务，两者共用进程内的授权结果存储。`SqlWorkflow` 接收调用方提供的 Catalog 和执行策略，业务聊天与 BIRD 各自绑定数据源。
+
+### 提示词职责
+
+系统提示按查询模式提供已经注册的工具路径。数据分析技能描述需求、口径和交付标准。Catalog 提供数据源的指标定义、相对时间锚点和字段值。Olist 的锚点使用订单数据中的最大下单时间，窗口数量和单位来自用户问题。
+
+业务查询把指标、输出粒度和单位随原问题传给 SQL 生成器，同时用指标补充 Catalog 检索。共享工作流的修复输入包含原任务、上一版 SQL、诊断规则与建议。修复提示要求最小修改，并保持用户指定的过滤、时间范围、粒度、关联语义和输出顺序。
+
+共享查询和图表使用同一个授权结果引用。查询成功返回零行时按原范围交付，有证据表明字面值或 JOIN 有误时才修正。结果有效时，图表重试使用原引用。报告中的归因需要对应的数据证据。
 
 ### 一个贯穿各层的 Olist 请求
 

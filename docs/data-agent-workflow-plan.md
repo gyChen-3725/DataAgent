@@ -131,9 +131,9 @@ BIRD 固定使用 Mini-Dev SQLite 第 0 题 `california_schools`，保留 eviden
 
 ### B · 在共享服务中跑通一条 SQL
 
-- [ ] 在独立于 `service/bird` 的业务服务包建立编排入口。输入包括问题、数据源、方言、授权上下文和预算。服务端绑定执行策略，BIRD 可附逐题 evidence。返回选中候选 SQL、实际执行回执、结果引用、完整或截断标记、失败原因和 run ID。
+- [ ] 在共享包 `sql.workflow` 建立编排入口。输入包括问题、数据源、方言、授权上下文和预算。服务端绑定执行策略，BIRD 可附逐题 evidence。返回选中候选 SQL、实际执行回执、结果引用、完整或截断标记、失败原因和 run ID。
 - [ ] 先把现有字典／自省接入一个最小结构化上下文，复用已有 M-Schema 格式。首版顺序固定为取上下文、一次生成、校验、执行、交付。用可注入的固定模型响应验证编排和计数。完整画像与索引在 D 接入。
-- [ ] 抽取现有业务执行逻辑，令旧 `executeSql` 工具与新工作流共同使用只读校验、权限改写、EXPLAIN、执行和脱敏。BIRD 适配器使用 SQLite 只读执行并保留原始候选。两种策略均记录运行阶段，结果摘要只包含调用者可见的数据。[业务执行链](../app/src/main/java/cn/cgy/data/agent/tools/ExecuteSqlTool.java) · [SQLite 执行器](../app/src/main/java/cn/cgy/data/agent/service/bird/sqlite/SqliteQueryExecutor.java)
+- [ ] 抽取现有业务执行逻辑，令旧 `executeSql` 工具与新工作流共同使用只读校验、权限改写、EXPLAIN、执行和脱敏。BIRD 适配器使用 SQLite 只读执行并保留原始候选。两种策略均记录运行阶段，结果摘要只包含调用者可见的数据。[业务执行链](../app/src/main/java/cn/cgy/data/agent/sql/execution/BusinessQueryExecutor.java) · [SQLite 执行器](../app/src/main/java/cn/cgy/data/agent/service/bird/sqlite/SqliteQueryExecutor.java)
 - [ ] 用固定 SQL 验证四条路径：业务成功、缺失身份被拒绝、SQLite 成功、SQLite 执行错误。将业务结果与 A 的独立预期对照。用超出预览行数的 SQLite 样例验证预览截断与完整执行结果各自的处理。
 
 ### C · 用两个正常入口完成第一次交付
@@ -149,16 +149,16 @@ BIRD 固定使用 Mini-Dev SQLite 第 0 题 `california_schools`，保留 eviden
 
 ### D · 把数据库知识做成可检索的输入
 
-- [x] 将 Olist 字典、JDBC 自省和 BIRD 字段描述映射为带版本及来源的 Catalog。SQLite 快照与取值索引一同发布，刷新失败时保留已接入的旧快照。业务术语来自人工维护的 YAML。[Catalog](../app/src/main/java/cn/cgy/data/agent/service/SqlCatalog.java) · [BIRD 元数据采集](../app/src/main/java/cn/cgy/data/agent/service/bird/sqlite/SqliteSchemaProvider.java)
-- [x] 按术语、表列和真实值检索 Schema，再补全外键路径。Renderer 优先保留字段、键和公式，按长度压缩字段描述。在已有修复预算内，首条 SQL 草稿引用遗漏表时补充上下文。[Linker](../app/src/main/java/cn/cgy/data/agent/service/SchemaLinker.java)
-- [x] 本地样例覆盖别名确认、跨表路径与复合键、快照版本变更、刷新失败回退、地区值隔离和反向 Linking。[样例测试](../app/src/test/java/cn/cgy/data/agent/service/SchemaLinkingTest.java)
+- [x] 将 Olist 字典、JDBC 自省和 BIRD 字段描述映射为带版本及来源的 Catalog。SQLite 快照与取值索引一同发布，刷新失败时保留已接入的旧快照。业务术语来自人工维护的 YAML。[Catalog](../app/src/main/java/cn/cgy/data/agent/sql/schema/SqlCatalog.java) · [BIRD 元数据采集](../app/src/main/java/cn/cgy/data/agent/service/bird/sqlite/SqliteSchemaProvider.java)
+- [x] 按术语、表列和真实值检索 Schema，再补全外键路径。Renderer 优先保留字段、键和公式，按长度压缩字段描述。在已有修复预算内，首条 SQL 草稿引用遗漏表时补充上下文。[Linker](../app/src/main/java/cn/cgy/data/agent/sql/schema/SchemaLinker.java)
+- [x] 本地样例覆盖别名确认、跨表路径与复合键、快照版本变更、刷新失败回退、地区值隔离和反向 Linking。[样例测试](../app/src/test/java/cn/cgy/data/agent/sql/schema/SchemaLinkingTest.java)
 - [x] 在加载 D 版本的 dev 服务上对固定开发集做模型回归，记录 EX 与每题上下文、模型用量和耗时。留出集用于方案定型时的验证。
 
 ### E · 让修复能改对，也能停下
 
-- [x] 现有 BIRD 验证工具与共享工作流复用列数量、别名和顺序检查。业务查询在用户明确指定输出列时启用检查，Mini-Dev 请求沿用题目和 evidence。已识别的语法、表或字段错误可触发定向修复。空结果、SQLite 斜杠日期常量和声明外键涉及的 JOIN 放大只返回提示。诊断包含规则、依据和建议。[共享检查器](../app/src/main/java/cn/cgy/data/agent/service/SqlChecks.java)
-- [x] 每题一个主候选，最多两次模型修复，默认零次。上下文准备、模型和 SQL 执行均记入题目耗时。BIRD 的模型与 SQLite 执行使用剩余时间，业务 MySQL 查询使用现有 JDBC 超时，下一次模型调用前检查工作流剩余时间。SQL 或诊断重复、权限拒绝及预算耗尽都有明确的停止原因。[编排器](../app/src/main/java/cn/cgy/data/agent/service/SqlWorkflow.java)
-- [x] 固定样例已覆盖缺列修复、合法空结果、JOIN 放大和重复停止。runner 保存每次诊断，以同一批有轨迹的题复算错转对、对转错、调用和 Token。官方格式只导出最终选择的 SQL。[工作流回归](../app/src/test/java/cn/cgy/data/agent/service/SqlWorkflowIntegrationTest.java) · [评测 runner](../scripts/bird_eval_runner.py)
+- [x] 现有 BIRD 验证工具与共享工作流复用列数量、别名和顺序检查。业务查询在用户明确指定输出列时启用检查，Mini-Dev 请求沿用题目和 evidence。已识别的语法、表或字段错误可触发定向修复。空结果、SQLite 斜杠日期常量和声明外键涉及的 JOIN 放大只返回提示。诊断包含规则、依据和建议。[共享检查器](../app/src/main/java/cn/cgy/data/agent/sql/workflow/SqlChecks.java)
+- [x] 每题一个主候选，最多两次模型修复，默认零次。上下文准备、模型和 SQL 执行均记入题目耗时。BIRD 的模型与 SQLite 执行使用剩余时间，业务 MySQL 查询使用现有 JDBC 超时，下一次模型调用前检查工作流剩余时间。SQL 或诊断重复、权限拒绝及预算耗尽都有明确的停止原因。[编排器](../app/src/main/java/cn/cgy/data/agent/sql/workflow/SqlWorkflow.java)
+- [x] 固定样例已覆盖缺列修复、合法空结果、JOIN 放大和重复停止。runner 保存每次诊断，以同一批有轨迹的题复算错转对、对转错、调用和 Token。官方格式只导出最终选择的 SQL。[工作流回归](../app/src/test/java/cn/cgy/data/agent/sql/workflow/SqlWorkflowIntegrationTest.java) · [评测 runner](../scripts/bird_eval_runner.py)
 - [x] 在线复测四题，确认草稿、诊断和调用数可追溯。已收集到第 217 题的可修复错误，第 22、40 题的空结果保持提示，第 123 题继续命中。[E 四题验收集](../scripts/bird_eval_sets/mini-dev-2026-e-regression.txt)
 - [x] 以 `SQL_WORKFLOW_MAX_REPAIRS=2` 启动后单测第 217 题。追踪确认配置已生效，首稿直接命中且没有修复调用。
 - [x] 回放第 217 题失败草稿，触发一次真实模型修复。最终 SQL 严格 EX 命中，新增真实调用一次。
@@ -167,7 +167,7 @@ BIRD 固定使用 Mini-Dev SQLite 第 0 题 `california_schools`，保留 eviden
 ### F · 只在单候选留下明确缺口时试第二候选
 
 - [x] 离线确定首批语义分歧。第 320 题对照会员行与专业实体计数，第 326 题对照整条描述与拆分商品后的记录计数。第二候选生成前显式写出计数主键和结果粒度。字段格式及口径能够由元数据确认的样例，先作为 Catalog、Linking 和输出提示的回归。
-- [x] 接入业务聊天与 BIRD 共用的工作流。检测到实体计数或按记录统计多个商品的粒度分歧时，同一模型生成一条第二候选。第二候选仍走原执行策略。保留过滤及关联条件且粒度证据明确时直接选择，完整结果一致时复用首稿，其余分歧最多比较一次。无法确认或第二稿执行失败时交付首稿。本轮每题最多三次模型调用，首稿已进入 E 修复时沿用原修复预算。[工作流](../app/src/main/java/cn/cgy/data/agent/service/SqlWorkflow.java) · [粒度检查](../app/src/main/java/cn/cgy/data/agent/service/SqlGrainCheck.java)
+- [x] 接入业务聊天与 BIRD 共用的工作流。检测到实体计数或按记录统计多个商品的粒度分歧时，同一模型生成一条第二候选。第二候选仍走原执行策略。保留过滤及关联条件且粒度证据明确时直接选择，完整结果一致时复用首稿，其余分歧最多比较一次。无法确认或第二稿执行失败时交付首稿。本轮每题最多三次模型调用，首稿已进入 E 修复时沿用原修复预算。[工作流](../app/src/main/java/cn/cgy/data/agent/sql/workflow/SqlWorkflow.java) · [粒度检查](../app/src/main/java/cn/cgy/data/agent/sql/workflow/SqlGrainCheck.java)
 - [x] 用第 320、326 题保存的首稿和人工变体经原 SQLite 库回放。两题都只经过一次第二候选生成，直接基于粒度证据选中第二稿，最终严格 EX 命中。回归覆盖合法空结果、权限拒绝、结果一致、无效候选和一次比较后仍不确定。runner 分别记录首稿、候选池、最终 EX、触发覆盖及额外调用。[离线回归](../app/src/test/java/cn/cgy/data/agent/service/bird/SqlCandidateSelectionTest.java)
 - [x] 开启 `SQL_WORKFLOW_SECOND_CANDIDATE_ENABLED=true` 运行固定四题。首稿 **2/4**，候选池与最终结果均为 **3/4**。触发 1/4，新增一次生成和一次比较，错转对 1 题，对转错 0 题。第 44、159 题各一次模型调用并命中。逐题结果见下方四题验收记录。[F 四题验收集](../scripts/bird_eval_sets/mini-dev-2026-f-grain.txt)
 - [x] 新版服务重启后单测第 320 题。线上首稿以 `COUNT(*)` 统计会员行，第二稿改为按 `major_id` 去重，严格 EX 从错转对。保存的 `COUNT(m.member_id)` 首稿已通过离线回归。
@@ -183,7 +183,7 @@ F 首轮用同一模型生成一条基于输出粒度的第二候选。初稿、
 ### G · 让分析节点复用已授权的结果
 
 - [x] 从“画出 2017 年每月 GMV 趋势”接入 SQL → 计算或整理 → 图表 → 回答。查询建立结果引用并携带列、单位、粒度、指标口径和完整性。Agent 用摘要回答，需要明细时用 `readBusinessResult` 读取同一引用。
-- [x] 离线注入图表工具失败并用同一引用重试，业务 SQL 调用仍为一次。测试覆盖账号、会话、数据权限、Catalog 版本、引用过期及结果完整性。引用失效后由 Agent 重新走授权和查询。[离线回归](../app/src/test/java/cn/cgy/data/agent/service/BusinessResultAnalysisTest.java)
+- [x] 离线注入图表工具失败并用同一引用重试，业务 SQL 调用仍为一次。测试覆盖账号、会话、数据权限、Catalog 版本、引用过期及结果完整性。引用失效后由 Agent 重新走授权和查询。[离线回归](../app/src/test/java/cn/cgy/data/agent/sql/business/BusinessResultAnalysisTest.java)
 - [x] 全国与东南地区账号通过真实模型、Agent 对话接口和图表工具验收。每个账号只提交一次业务查询，摘要、图表和最终回答均对应同一结果。参见 [G 双账号验收](#g-双账号验收)。
 
 已授权结果由当前应用进程持有，最长保留 20 分钟。摘要、预览和图表使用前重新核对账号、会话、有效数据权限和 Catalog 版本。结果须完整才能用于趋势图。图表工具失败时可以用原引用重试。进程重启、引用过期或权限变化后，Agent 重新走授权和查询。
@@ -226,6 +226,23 @@ mvn @replayArguments '-Dbird.repair.replay.mode=online' test
 ```
 
 真实修复验证成功需同时满足以下条件。首稿触发 `SQL_SYNTAX_ERROR`，真实模型调用一次，最终 SQLite 输出命中严格 EX。报告位于 `scripts/report/runs/repair-replay-217-*/repair-replay.json`，保留原运行 ID、草稿、诊断、最终 SQL、停止原因和用量。测试进程从环境读取 `DEEPSEEK_API_KEY`，模型由 `DEEPSEEK_MODEL` 指定，缺省使用 `deepseek-v4-flash`。
+
+### SQL 修复提示的同题对照
+
+2026-12-02 选取第 217、185、429 题，固定历史首稿、问题、evidence、Catalog 版本、诊断和 SQLite 原库。旧提示提供首稿和诊断，新提示把诊断编号、建议与原任务分开，并要求最小修改。每题每版向 `deepseek-flash` 发起一次修复请求，共 6 次。每次输出上限 8,192 Token。返回 SQL 由同一共享工作流校验，并用评测 runner 在原库复算严格 EX。[模型版本](https://api-docs.deepseek.com/quick_start/pricing/)
+
+| 指标 | 旧提示 | 新提示 |
+| --- | ---: | ---: |
+| 严格 EX | 3/3 | 2/3 |
+| 输入 Token | 8,734 | 8,924 |
+| 输出 Token | 7,024 | 9,148 |
+| 模型响应耗时中位数 | 3.2 秒 | 6.6 秒 |
+
+第 185、429 题的两版结果均命中。两版分别修正 `volley` 列名和 `U-PRO` 的引用，保留题目中的时间、阈值和统计条件。第 217 题的旧提示命中，新提示达到输出上限，服务返回 `finish_reason=length`，截断的 SQL 无法执行。对照结果反映这一输出预算下的表现。
+
+本地记录位于 `scripts/report/runs/repair-prompt-ab-20261202-135803-688447/`，包含两版提示及哈希、返回 SQL、API 用量和逐题复算结果。
+
+第 217 题随后以 12,288 输出 Token 上限做了两次复测，每版各一次。核对提示哈希后沿用原来的首稿、诊断和模型，两版均完整返回，严格 EX 均命中原库参考结果的 3 行。旧版使用 5,013 输出 Token，耗时 28.5 秒。新版使用 7,277 输出 Token，耗时 40.4 秒。新版这次的实际用量低于先前的 8,192 上限，同一提示的两次生成长度存在波动。单题复测结果独立保存在本地 `scripts/report/runs/repair-prompt-ab-217-12288-20261202-141157-325990/comparison.json`。
 
 ### F 四题验收
 

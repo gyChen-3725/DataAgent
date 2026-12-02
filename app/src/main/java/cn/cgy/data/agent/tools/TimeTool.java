@@ -19,9 +19,8 @@ public class TimeTool {
     private static final DateTimeFormatter MONTH_FMT = DateTimeFormatter.ofPattern("yyyy-MM");
 
     @Tool(name = "currentTime",
-            description = "获取当前日期、时间、星期、时区、Unix 时间戳等基础时间信息。" +
-                    "当用户问题涉及「今天/现在/当前/最近/本月/本年/本周/上个月/下周一」等相对时间概念时必须调用，" +
-                    "确保后续日期计算、时间范围圈定、时间差推理都基于真实当前时间，避免幻觉日期。")
+            description = "获取现实中的当前日期、时间、星期、时区和 Unix 时间戳。"
+                    + "当用户询问现实时间或任务依赖现实日期时使用。业务查询的相对日期使用数据源定义的时间锚点。")
     public String currentTime() {
         ZonedDateTime now = ZonedDateTime.now();
         ZoneId zone = now.getZone();

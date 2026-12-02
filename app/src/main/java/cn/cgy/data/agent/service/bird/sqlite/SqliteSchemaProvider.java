@@ -1,12 +1,12 @@
 package cn.cgy.data.agent.service.bird.sqlite;
 
-import cn.cgy.data.agent.domain.entities.Mschema;
-import cn.cgy.data.agent.domain.entities.Mschema.FieldDef;
-import cn.cgy.data.agent.domain.entities.Mschema.FkDef;
-import cn.cgy.data.agent.domain.entities.Mschema.TableDef;
-import cn.cgy.data.agent.service.SchemaProvider;
-import cn.cgy.data.agent.service.SqlCatalog;
 import cn.cgy.data.agent.service.bird.sqlite.BirdDatabaseDescriptionLoader.ColumnDescription;
+import cn.cgy.data.agent.sql.schema.Mschema.FieldDef;
+import cn.cgy.data.agent.sql.schema.Mschema.FkDef;
+import cn.cgy.data.agent.sql.schema.Mschema.TableDef;
+import cn.cgy.data.agent.sql.schema.Mschema;
+import cn.cgy.data.agent.sql.schema.SchemaProvider;
+import cn.cgy.data.agent.sql.schema.SqlCatalog;
 import lombok.extern.slf4j.Slf4j;
 
 import java.io.IOException;

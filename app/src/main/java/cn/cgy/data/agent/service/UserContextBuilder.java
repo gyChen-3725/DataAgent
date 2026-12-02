@@ -5,6 +5,7 @@ import cn.cgy.data.agent.auth.dto.LoginUserVO;
 import cn.cgy.data.agent.auth.dto.RoleSimpleVO;
 import cn.cgy.data.agent.auth.service.AuthService;
 import cn.cgy.data.agent.common.enums.DataScope;
+import cn.cgy.data.agent.sql.execution.SensitiveFilter;
 import cn.cgy.data.agent.sys.entity.SysUserProfile;
 import cn.cgy.data.agent.sys.mapper.SysUserProfileMapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;

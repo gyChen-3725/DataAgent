@@ -1,11 +1,11 @@
 package cn.cgy.data.agent.service.bird;
 
-import cn.cgy.data.agent.domain.dto.SqlWorkflowTrace;
 import cn.cgy.data.agent.prompt.BirdEvalPrompts;
-import cn.cgy.data.agent.service.SqlChecks;
-import cn.cgy.data.agent.service.SqlWorkflow;
 import cn.cgy.data.agent.service.bird.sqlite.SqliteQueryExecutor;
 import cn.cgy.data.agent.service.bird.sqlite.SqliteSchemaProvider;
+import cn.cgy.data.agent.sql.workflow.SqlChecks;
+import cn.cgy.data.agent.sql.workflow.SqlWorkflow;
+import cn.cgy.data.agent.sql.workflow.SqlWorkflowTrace;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.agentscope.extensions.model.openai.OpenAIChatModel;

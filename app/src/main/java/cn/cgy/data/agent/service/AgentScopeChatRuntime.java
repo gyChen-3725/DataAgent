@@ -4,7 +4,20 @@ import cn.cgy.data.agent.domain.dto.ChatStreamEvent;
 import cn.cgy.data.agent.domain.entities.DataAgentFile;
 import cn.cgy.data.agent.prompt.SystemPrompt;
 import cn.cgy.data.agent.skill.SkillManager;
-import cn.cgy.data.agent.tools.*;
+import cn.cgy.data.agent.sql.business.BusinessQueryService;
+import cn.cgy.data.agent.sql.business.BusinessResultAnalysisService;
+import cn.cgy.data.agent.sql.schema.SchemaCatalogService;
+import cn.cgy.data.agent.sql.workflow.SqlWorkflow;
+import cn.cgy.data.agent.tools.AnalyzeFileTool;
+import cn.cgy.data.agent.tools.CalculateTool;
+import cn.cgy.data.agent.tools.TimeTool;
+import cn.cgy.data.agent.tools.sql.BusinessResultAnalysisTool;
+import cn.cgy.data.agent.tools.sql.BusinessSqlWorkflowTool;
+import cn.cgy.data.agent.tools.sql.DescribeTablesTool;
+import cn.cgy.data.agent.tools.sql.ExecuteSqlTool;
+import cn.cgy.data.agent.tools.sql.ListTablesTool;
+import cn.cgy.data.agent.tools.sql.LookupGlossaryTool;
+import cn.cgy.data.agent.tools.sql.ValidateSqlTool;
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.agentscope.core.agent.RuntimeContext;
@@ -35,7 +48,6 @@ import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
 import java.nio.file.Path;
-import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -59,8 +71,8 @@ public class AgentScopeChatRuntime {
     private final DescribeTablesTool describeTables;
     private final ValidateSqlTool validateSql;
     private final ExecuteSqlTool executeSql;
-    private final SqlWorkflow sqlWorkflow;
-    private final BusinessResultStore businessResults = new BusinessResultStore();
+    private final BusinessQueryService businessQueries;
+    private final BusinessResultAnalysisService businessAnalysis;
     private final CalculateTool calculate;
     private final AnalyzeFileTool analyzeFile;
     private final TimeTool time;
@@ -77,9 +89,6 @@ public class AgentScopeChatRuntime {
     @Value("${deploy.mode:standalone}") private String deployMode;
     @Value("${skills.directory}") private String skillsDirectory;
     @Value("${data-agent.sql-workflow.chat-enabled:false}") private boolean sqlWorkflowEnabled;
-    @Value("${data-agent.sql-workflow.model-timeout-seconds:90}") private int sqlWorkflowTimeout;
-    @Value("${data-agent.sql-workflow.max-repairs:0}") private int sqlWorkflowRepairs;
-    @Value("${data-agent.sql-workflow.second-candidate-enabled:false}") private boolean sqlSecondCandidateEnabled;
 
     private AgentStateStore stateStore;
     private AgentScopePauseTracker pauseTracker;
@@ -89,7 +98,8 @@ public class AgentScopeChatRuntime {
                                  FileManageService files, UserContextBuilder userContext,
                                  SkillManager skills, SchemaCatalogService schema,
                                  ListTablesTool listTables, DescribeTablesTool describeTables,
-                                 ValidateSqlTool validateSql, ExecuteSqlTool executeSql, SqlWorkflow sqlWorkflow,
+                                 ValidateSqlTool validateSql, ExecuteSqlTool executeSql,
+                                 BusinessQueryService businessQueries, BusinessResultAnalysisService businessAnalysis,
                                  CalculateTool calculate, AnalyzeFileTool analyzeFile, TimeTool time,
                                  @Qualifier("chartMcpSyncClient") McpSyncClient chartClient,
                                  @Nullable @Qualifier("tavilyMcpSyncClient") McpSyncClient tavilyClient,
@@ -104,7 +114,8 @@ public class AgentScopeChatRuntime {
         this.describeTables = describeTables;
         this.validateSql = validateSql;
         this.executeSql = executeSql;
-        this.sqlWorkflow = sqlWorkflow;
+        this.businessQueries = businessQueries;
+        this.businessAnalysis = businessAnalysis;
         this.calculate = calculate;
         this.analyzeFile = analyzeFile;
         this.time = time;
@@ -239,12 +250,9 @@ public class AgentScopeChatRuntime {
         Toolkit toolkit = new Toolkit();
         register(toolkit, false, ToolCallbacks.from(time));
         if (sqlWorkflowEnabled) {
-            int repairs = Math.clamp(sqlWorkflowRepairs, 0, 2);
-            var workflowTimeout = Duration.ofSeconds(sqlWorkflowTimeout);
-            var generator = SqlWorkflow.modelGenerator(model, 0.0, workflowTimeout);
-            var query = new BusinessSqlWorkflowTool(sqlWorkflow, schema, executeSql, generator, conversationId, repairs,
-                    workflowTimeout, sqlSecondCandidateEnabled, businessResults);
-            var analysis = new BusinessResultAnalysisTool(conversationId, businessResults, schema, executeSql, chartClient);
+            var generator = SqlWorkflow.modelGenerator(model, 0.0, businessQueries.timeout());
+            var query = new BusinessSqlWorkflowTool(businessQueries, conversationId, generator);
+            var analysis = new BusinessResultAnalysisTool(businessAnalysis, conversationId);
             AgentScopeToolGroups.register(toolkit, mapper, "data_analysis",
                     "对已授权的查询结果进行确定性计算。", false, ToolCallbacks.from(calculate));
             AgentScopeToolGroups.register(toolkit, mapper, "data_query",

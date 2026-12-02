@@ -233,17 +233,11 @@ glossary:
   - term: 时间锚点
     description: >-
       元规则。Olist 是冻结的历史快照：order_purchase_timestamp 范围 2016-09-04 ~ 2018-10-17。
-      2016 年只有零星订单，2018-09/10 数据不完整。所有相对时间（最近/近 N 个月/本月/上月/今年）
-      必须基于 (SELECT MAX(order_purchase_timestamp) FROM olist_orders) 作为"数据当前时间"，
-      严禁使用 NOW() 或 CURDATE()。
-    sqlFragment: |-
-      -- 错：用 NOW()，数据是 2016~2018 年的
-      WHERE order_purchase_timestamp >= DATE_SUB(NOW(), INTERVAL 3 MONTH)
-
-      -- 对：基于数据本身的最大时间
-      WHERE order_purchase_timestamp >= DATE_SUB(
-        (SELECT MAX(order_purchase_timestamp) FROM olist_orders), INTERVAL 3 MONTH)
-    synonyms: [时间基准, 数据时间, 当前时间, olist时间, 时间范围]
+      2016 年只有零星订单，2018-09/10 数据不完整。相对时间以
+      (SELECT MAX(order_purchase_timestamp) FROM olist_orders) 为数据当前时间。
+      滚动窗口保留题目给出的数量和单位，明确指定的日历日期照原条件使用。
+    sqlFragment: "(SELECT MAX(order_purchase_timestamp) FROM olist_orders)"
+    synonyms: [时间基准, 数据时间, 当前时间, olist时间, 时间范围, 最近, 近期, 过去, 近30天, 近三十天, relative time]
 
   # ────────────── 相对时间 ──────────────
 

@@ -2,8 +2,8 @@ package cn.cgy.data.agent.service.bird;
 
 import cn.cgy.data.agent.service.bird.sqlite.SqliteSchemaProvider;
 import cn.cgy.data.agent.service.bird.sqlite.SqliteQueryExecutor;
-import cn.cgy.data.agent.tools.DescribeTablesTool;
-import cn.cgy.data.agent.tools.ListTablesTool;
+import cn.cgy.data.agent.tools.sql.DescribeTablesTool;
+import cn.cgy.data.agent.tools.sql.ListTablesTool;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Service;
 
