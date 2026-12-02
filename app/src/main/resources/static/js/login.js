@@ -58,17 +58,10 @@ createApp({
             }
         };
 
-        // 填入访客体验账号，方便外部浏览
-        const fillDemo = () => {
-            username.value = 'analyst_test';
-            password.value = '123456';
-            errorMsg.value = '';
-        };
-
         return {
             username, password, showPassword,
             loading, errorMsg, usernameInput,
-            onSubmit, fillDemo
+            onSubmit
         };
     }
 }).mount('#da-login-app');

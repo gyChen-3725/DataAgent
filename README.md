@@ -91,6 +91,8 @@ powershell -ExecutionPolicy Bypass -File scripts/dev/status.ps1
 
 BIRD 已区分 2026 Mini-Dev 官方对标、DataAgent agentic 评测和旧 1,534 题迁移回归；数据版本、EX 协议、运行约束及重测顺序见 [BIRD 评测协议与重测方案](docs/bird-evaluation.md)。
 
+登录失败次数保存在 Redis：同一来源对同一账号 5 分钟内失败 5 次，或同一来源累计失败 20 次，会暂时返回 HTTP 429。
+
 ## 快速启动
 
 以下命令默认在独立项目根目录 `DataAgent/` 下执行。

@@ -191,7 +191,7 @@ sub_filter_once off;
 
 ## 9. 对外之前的检查清单
 
-- [ ] 改掉 `admin/123456`，删除 `mgr_test`、`*_sales`、`*_analyst` 等示例账号
+- [ ] 运行部署仓库的 Olist 迁移脚本，确认默认密码已轮换，停用不需要的示例账号
 - [ ] 没有域名时使用公网 IP + HTTP；取得域名后再配置 HTTPS
 - [ ] 当前安全组只放 22/80；以后启用 HTTPS 再放 443。确认 8889/3306/6379/5433/19000 都只监听 `127.0.0.1`
 - [ ] `/etc/dataagent/application.yml` 权限 `640 root:dataagent`，`infra/.env` 权限 `600`
